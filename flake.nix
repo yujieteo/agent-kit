@@ -14,7 +14,7 @@
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
-              ./kit ./skills ./.apm
+              ./kit ./skills
             ];
           };
           agent-kit = pkgs.writeShellApplication {

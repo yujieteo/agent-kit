@@ -139,7 +139,7 @@ def number(body, pre, first_section=1):
                 out.append(tok + (f"\u27e6{eqnum()}\u27e7" if numbered and base in ("equation", "multline") else ""))
             elif env in thm or base in THEOREMISH:
                 name, ctr, within = thm.get(env, (THEOREMISH.get(base, base.capitalize()), None if env.endswith("*") else base, True))
-                if ctr == "equation" and eq_in_ssec:
+                if ctr == "equation":
                     eq += 1
                     num = eqnum()
                 elif ctr:
