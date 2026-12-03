@@ -42,7 +42,7 @@ def die(msg):
 class Entry:
     def __init__(self, key, kind, forms, tex, say, defn, scopes, line):
         self.key, self.kind, self.forms, self.tex = key, kind, forms, tex
-        self.say, self.defn, self.scopes, self.line = say, defn, scopes, line
+        self.say, self.defn, self.scopes, self.line = say, defn, set(scopes), line
         self.toks = textoks(tex) if tex else []
         self.base = False           # (base): defined where the source uses it, never as a word inside a definition
         self.short = None           # the reminder: the key feature, for when the listener has heard the definition
@@ -1164,8 +1164,15 @@ def build_audio(jobs, cache, a, njobs):
     if a.engine == "say":
         def one(ht):
             h, t = ht
-            subprocess.run(["say", "-v", a.voice, "-r", "172", "--file-format=WAVE", "--data-format=LEI16@24000",
-                            "-o", str(cache / f"{h}.wav"), t], check=True)
+            final = cache / f"{h}.wav"
+            part = cache / f"{h}.{os.getpid()}.part.wav"
+            try:
+                subprocess.run(["say", "-v", a.voice, "-r", "172", "--file-format=WAVE", "--data-format=LEI16@24000",
+                                "-o", str(part), t], check=True)
+                os.replace(part, final)
+            except BaseException:
+                part.unlink(missing_ok=True)
+                raise
         with ThreadPoolExecutor(njobs) as ex:
             list(ex.map(one, todo))
     else:
@@ -1205,6 +1212,41 @@ def cues(text, t0, t1, maxw=14):
         dur = (t1 - t0) * len(c) / total
         out.append((at, at + dur, c))
         at += dur
+    return out
+
+
+def ffmeta_escape(s):
+    return re.sub(r"([=;#\\\n])", r"\\\1", str(s))
+
+
+def ffconcat_quote(path):
+    return "'" + str(path).replace("'", r"'\''") + "'"
+
+
+def beat_timeline(t, t_voice, t_end, dur, starts, motion, fr):
+    """Build strictly monotonic (timestamp, frame) entries within [t, t_end)."""
+    out = []
+    if motion == "full" and t + 2 * TWEEN < t_end - 0.01:
+        out += [(t, fr(0, 0, EASE[0])), (t + TWEEN, fr(0, 0, EASE[1])), (t + 2 * TWEEN, fr(0))]
+        last = t + 2 * TWEEN
+    else:
+        out.append((t, fr(0)))
+        last = t
+    for n, share in enumerate(starts if motion != "none" else []):
+        hi = t_end - 0.01
+        if last + 0.01 >= hi:
+            out[-1] = (out[-1][0], fr(n + 1))
+            continue
+        at = min(max(last + 0.02, t_voice + share * dur - 0.12), hi)
+        if at <= last:
+            at = min(last + 0.01, hi)
+        if motion == "full" and at + 2 * TWEEN < hi:
+            out += [(at, fr(n, EASE[0])), (at + TWEEN, fr(n, EASE[1]))]
+            at += 2 * TWEEN
+        out.append((at, fr(n + 1)))
+        last = at
+    if motion == "none" and starts:
+        out[-1] = (out[-1][0], fr(len(starts)))
     return out
 
 
@@ -1335,20 +1377,7 @@ def build_chapter(path, G, a, work):
 
         def fr(lit, part=0, enter=1):
             return beat_html(b, meta, i, len(beats), lit, part, enter, mathref)
-        if a.motion == "full":
-            tl += [(t, fr(0, 0, EASE[0])), (t + TWEEN, fr(0, 0, EASE[1])), (t + 2 * TWEEN, fr(0))]
-        else:
-            tl.append((t, fr(0)))
-        last = t + 2 * TWEEN
-        for n, share in enumerate(starts if a.motion != "none" else []):
-            at = max(last + 0.02, t_voice + share * dur - 0.12)
-            if a.motion == "full" and at + 2 * TWEEN < t_end:
-                tl += [(at, fr(n, EASE[0])), (at + TWEEN, fr(n, EASE[1]))]
-                at += 2 * TWEEN
-            tl.append((at, fr(n + 1)))
-            last = at
-        if a.motion == "none" and starts:
-            tl[-1] = (tl[-1][0], fr(len(starts)))
+        tl += beat_timeline(t, t_voice, t_end, dur, starts, a.motion, fr)
         srt += cues(text, t_voice, t_voice + dur)
         t = t_end
     total = t
@@ -1378,23 +1407,25 @@ def build_chapter(path, G, a, work):
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
         w.writeframes(b"".join(pcm))
     lines, n_enc = ["ffconcat version 1.0"], 0
+    last_f = None
     for j, (at, h_) in enumerate(tl):
         end = tl[j + 1][0] if j + 1 < len(tl) else total
-        f = fdir / f"{sha(h_)}.png"
+        last_f = fdir / f"{sha(h_)}.png"
         while end - at > 1e-3:
             d = min(HOLD, end - at)
-            lines += [f"file '{f}'", f"duration {d:.4f}"]
+            lines += [f"file {ffconcat_quote(last_f)}", f"duration {d:.4f}"]
             at += d
             n_enc += 1
-    lines.append(f"file '{f}'")
+    if last_f is not None:
+        lines.append(f"file {ffconcat_quote(last_f)}")
     (cache / f"{stem}.ffconcat").write_text("\n".join(lines) + "\n")
     (out / f"{stem}.srt").write_text("".join(f"{n}\n{srt_time(s)} --> {srt_time(e)}\n{c}\n\n"
                                                for n, (s, e, c) in enumerate(srt, 1)))
-    ffm = [";FFMETADATA1", f"title={meta['title']}", f"artist={meta.get('authors', '')}"]
+    ffm = [";FFMETADATA1", f"title={ffmeta_escape(meta['title'])}", f"artist={ffmeta_escape(meta.get('authors', ''))}"]
     for j, (at, name) in enumerate(chapters):
         end = chapters[j + 1][0] if j + 1 < len(chapters) else total
         ffm += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={int(at * 1000)}", f"END={int(end * 1000)}",
-                "title=" + re.sub(r"([=;#\\])", r"\\\1", name)]
+                "title=" + ffmeta_escape(name)]
     (cache / f"{stem}.ffmeta").write_text("\n".join(ffm) + "\n")
     mp4 = out / f"{stem}.mp4"
     t0 = time.time()

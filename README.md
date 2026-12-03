@@ -1,17 +1,16 @@
 # agent-kit
 
-What the user teaches coding agents: four skills and the standing instructions.
-One command installs the skills into `~/.agents/skills` and verifies them against `skills/` by SHA-256. The staleness, replay, and search commands also inspect Claude Code's config and logs where present.
+What the user teaches coding agents: four shared skills.
+One command installs the skills into `~/.agents/skills` and verifies them against `skills/` by SHA-256. The staleness and search commands can also read archived Claude Code and pi logs where present.
 
 ```sh
 agent-kit install              # copy skills/ into ~/.agents/skills, then verify
 agent-kit verify               # compare ~/.agents/skills against skills/ by SHA-256
-agent-kit stale [--memory]     # check repo-internal links/paths/skills (--memory audits Claude memory)
-agent-kit replay cases|--agent claude|report
-agent-kit index | search WORDS
+agent-kit stale [--memory]     # check repo-internal links/paths/skills (--memory audits archived memory)
+agent-kit index | search WORDS # index and search archived Claude Code / pi session logs
 ```
 
-Run `nix run github:yujieteo/agent-kit -- install` on any machine with Nix, or `python3 -m kit install` inside a clone (pure Python standard library, no third-party packages). Set `AGENT_KIT_REPO=/path/to/clone` when running `replay` via `nix run`.
+Run `nix run github:yujieteo/agent-kit -- install` on any machine with Nix, or `python3 -m kit install` inside a clone (pure Python standard library, no third-party packages).
 
 ## Where each thing lives
 

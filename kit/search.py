@@ -47,34 +47,36 @@ def claude_rows():
 
 def claude_file(f: Path, sid: str, kind: str):
     project = f.parts[-2] if kind == "claude" else f.parts[-4]
-    for line in f.open(errors="replace"):
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if d.get("type") not in ("user", "assistant") or d.get("isMeta"):
-            continue
-        t = text_of((d.get("message") or {}).get("content"))
-        if t.strip():
-            yield sid, kind, project, d.get("timestamp", ""), d["type"], t
+    with f.open(errors="replace") as fh:
+        for line in fh:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("type") not in ("user", "assistant") or d.get("isMeta"):
+                continue
+            t = text_of((d.get("message") or {}).get("content"))
+            if t.strip():
+                yield sid, kind, project, d.get("timestamp", ""), d["type"], t
 
 
 def pi_rows():
     root = Path(os.environ.get("PI_CODING_AGENT_DIR") or HOME / ".pi/agent") / "sessions"
     for f in root.rglob("*.jsonl") if root.is_dir() else []:
         sid = f.stem
-        for line in f.open(errors="replace"):
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if d.get("type") == "session":
-                sid = d.get("id", sid)
-            m = d.get("message") or {}
-            if d.get("type") == "message" and m.get("role") in ("user", "assistant"):
-                t = text_of(m.get("content"))
-                if t.strip():
-                    yield sid, "pi", "", d.get("timestamp", ""), m["role"], t
+        with f.open(errors="replace") as fh:
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if d.get("type") == "session":
+                    sid = d.get("id", sid)
+                m = d.get("message") or {}
+                if d.get("type") == "message" and m.get("role") in ("user", "assistant"):
+                    t = text_of(m.get("content"))
+                    if t.strip():
+                        yield sid, "pi", "", d.get("timestamp", ""), m["role"], t
 
 
 def build_index(path: Path = DB) -> Counter:
@@ -154,7 +156,10 @@ def cmd_search(cmd: str, args: list[str]) -> int:
         if cmd == "index":
             return 0
     db = sqlite3.connect(DB)
-    q = " ".join(query_words)
-    for s, sid, k, p in rank(db, q, exclude):
-        say(f"{s:9.2f}  {k:15} {sid}  {p}")
+    try:
+        q = " ".join(query_words)
+        for s, sid, k, p in rank(db, q, exclude):
+            say(f"{s:9.2f}  {k:15} {sid}  {p}")
+    finally:
+        db.close()
     return 0

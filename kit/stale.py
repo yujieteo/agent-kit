@@ -116,9 +116,7 @@ def check_text(text: str, file_dir: Path, skill_root: Path, skills: set[str]) ->
 
 
 def rule_files() -> list[Path]:
-    files = sorted((REPO / ".apm" / "instructions").glob("*.md"))
-    files += sorted(f for f in (REPO / "skills").rglob("*.md"))
-    return files
+    return sorted(f for f in (REPO / "skills").rglob("*.md"))
 
 
 # ---- memory ------------------------------------------------------------------------
