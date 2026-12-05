@@ -1,6 +1,6 @@
 # agent-kit
 
-What the user teaches coding agents: four shared skills.
+What the user teaches coding agents: five shared skills.
 One command installs the skills into `~/.agents/skills` and verifies them against `skills/` by SHA-256. The staleness and search commands can also read archived Claude Code and pi logs where present.
 
 ```sh
@@ -16,7 +16,7 @@ Run `nix run github:yujieteo/agent-kit -- install` on any machine with Nix, or `
 
 | What | Source in this repository | Installed to |
 |---|---|---|
-| Skills (4) | `skills/` | `~/.agents/skills` |
+| Skills (5) | `skills/` | `~/.agents/skills` |
 
 Memory and session logs go to restic through the dotfiles (`users/yj/backup.nix`), not into this repository.
 

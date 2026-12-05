@@ -1,0 +1,16 @@
+# The evidence for each rule, and its limits
+
+Two layers. The rules' shape comes from Justin Skycak, *The Math Academy Way* (`~/data/library/books/Learning/Justin Skycak - The Math Academy Way.txt`; search `Chapter N.`). The numbers come from the papers the book rests on, read on 2026-11-14 by a subagent from open full texts unless marked (abstract). Where the two differ, the paper wins. The owner's rule wins over both: non-pessimism. Do not make the viewer do work that is not needed.
+
+| Rule in the video | Primary evidence | Limit |
+| --- | --- | --- |
+| Practice inside the video: a question with a pause, then the answer and why (ch. 10, 20). The build fails without it. | Szpunar, Khan and Schacter 2013 (PNAS): a 21-minute lecture with a quiz after each 5.5-minute part. Final test 90% against 68% untested; mind wandering 19% against 41%. Seeing the answers without a quiz did not help. | Tested at 5.5 minutes, not at "every minute or two". Shorter gaps are the book's choice, untested. |
+| The proof is a delayed test, never an immediate one (ch. 20). | Roediger and Karpicke 2006: testing beat restudy at 2 days (68% against 54%) and 1 week (56% against 42%). At 5 minutes restudy won (81% against 75%). No feedback was given. | An immediate post-test, such as the model learner's, favours a video that only restates. Trust the owner's score days later. |
+| The recap says when to redo Review (ch. 18): in two days for an exam within ten days, in a week for one a month away. | Cepeda et al. 2008 (n=1,354): the best gap grows with the delay. About 1 to 3 days for a test 7 days on; about 7 to 11 days for 35 days on. | A gap that is too long costs less than one that is too short. One review only was tested. |
+| Burned-in subtitles stay, for this viewer. | They cost native speakers when pictures are present (Mayer, Heiser and Lonn 2001, abstract; Yue, Bjork and Bjork 2013). They help second-language viewers (Lee and Mayer 2018, abstract; Montero Perez et al. 2013, abstract). With two lines, Chinese readers read mostly the Chinese line (Wang and Pellicer-Sánchez 2023, abstract). | The gain vanished on a fast video (Mayer, Lee and Peebles 2014, abstract). No study tested 2x, slides, or speech in two languages. Settle it with the owner's own scores. |
+| The viewer may watch at 2x. | Murphy et al. 2022 (n=231): comprehension held to 2x and fell at 2.5x. | All were fluent; none had captions. The slowed English pass is the owner's choice by ear, for pronunciation. |
+| Set `MINUTES` first; make chapters so a part can be skipped (ch. 30, 32). | Guo, Kim and Rubin 2014 (862 edX videos): median watch time was at most 6 minutes whatever the length. | Watch time, not learning. |
+
+Rules from the book alone, with no paper read here: minimum effective dose (ch. 11, 12: cut any sentence the next practice does not need); knowledge points with a worked example, subgoal labels and a picture (ch. 14); faded examples (ch. 14); a fixed procedure for a classification skill (ch. 15); layering (ch. 16); non-interference (ch. 17: put confusable pairs apart, then contrast them); interleaved Review (ch. 19); one sentence of why per answer (ch. 21).
+
+Left out on purpose: XP and fractional credit (ch. 22, 29), because they add work in a video.

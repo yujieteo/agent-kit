@@ -1,0 +1,3 @@
+A stand-in source for minimal.py: three pages, with a form feed between pages.
+Page 2. The first 6 odd numbers: 1 + 3 + 5 + 7 + 9 + 11 = 36.
+Page 3. The first n odd numbers add up to n squared.
