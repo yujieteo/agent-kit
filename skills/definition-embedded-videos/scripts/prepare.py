@@ -15,6 +15,7 @@ import re
 import sys
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 MATH_ENVS = "equation|align|eqnarray|gather|multline|displaymath|flalign|alignat"
@@ -288,15 +289,16 @@ class _Numberer:
 
     def on_row_break(self, body, start, end, tok):
         top = self.stack[-1] if self.stack else None
+        if top is None:
+            return tok
         # Count a row break only at brace depth 0 (not inside \substack{..}) and not trailing before \end.
         seg = (
             re.sub(r"\\[{}]", "", body[top["at"] : start])
-            if top and top.get("at") is not None
+            if top.get("at") is not None
             else ""
         )
         row = (
-            top
-            and top["kind"] == "math"
+            top["kind"] == "math"
             and top["numbered"]
             and top["env"] in MULTIROW
             and seg.count("{") == seg.count("}")
@@ -540,6 +542,23 @@ _META_CMDS = (
 )
 
 
+@dataclass(frozen=True)
+class TexMeta:
+    title: str
+    authors: list[str]
+    macros: dict[str, str]
+
+
+@dataclass(frozen=True)
+class TexEmitContext:
+    notes: list[str]
+    math: list[tuple[str, bool]]
+    labels: dict[str, str]
+    macros: dict[str, str]
+    unknown: Counter[str]
+    lines: list[str]
+
+
 def _extract_tex_meta(pre, body, fallback_title):
     combined = pre + body
     m = re.search(r"\\title\s*(?:\[[^\]]*\])?\s*\{", combined)
@@ -566,7 +585,7 @@ def _extract_tex_meta(pre, body, fallback_title):
             macros[m.group(1) or m.group(2)] = re.sub(
                 r"\s+", " ", val
             )  # text shorthands such as \ie -> i.e.
-    return title, authors, macros
+    return TexMeta(title, authors, macros)
 
 
 def _extract_math(body):
@@ -658,16 +677,16 @@ def _rewrite_structure(body):
     )
 
 
-def _header_lines(title, authors, source, labels, macros):
-    lines = [f"# {text_clean(title, labels, macros, Counter()).strip()}"]
-    if authors:
+def _header_lines(meta, source, labels):
+    lines = [f"# {text_clean(meta.title, labels, meta.macros, Counter()).strip()}"]
+    if meta.authors:
         joined = (
-            ", ".join(authors[:-1])
-            + (" and " if len(authors) > 1 else "")
-            + authors[-1]
+            ", ".join(meta.authors[:-1])
+            + (" and " if len(meta.authors) > 1 else "")
+            + meta.authors[-1]
         )
         lines.append(
-            "@authors " + text_clean(joined, labels, macros, Counter()).strip()
+            "@authors " + text_clean(joined, labels, meta.macros, Counter()).strip()
         )
     if source:
         lines.append("@source " + source)
@@ -695,43 +714,45 @@ def _restore_math(t, math):
     return re.sub(r"\s+([,.;:?!)])", r"\1", re.sub(r"([(\[])\s+", r"\1", t))
 
 
-def _emit_paragraph(par, notes, math, labels, macros, unknown, lines):
-    par = re.sub(r"\s+", " ", text_clean(par, labels, macros, unknown)).strip()
+def _emit_paragraph(par, ctx):
+    par = re.sub(
+        r"\s+", " ", text_clean(par, ctx.labels, ctx.macros, ctx.unknown)
+    ).strip()
     for sent in sentences(par):
         fn = [int(k) for k in re.findall(r"\x03(\d+)\x03", sent)]
-        sent = _restore_math(re.sub(r"\x03\d+\x03", "", sent), math)
+        sent = _restore_math(re.sub(r"\x03\d+\x03", "", sent), ctx.math)
         if sent and re.search(r"[A-Za-z$]", sent):
-            lines.append(sent)
+            ctx.lines.append(sent)
         for k in fn:  # a footnote is read right after its sentence
-            _emit_paragraph(notes[k], notes, math, labels, macros, unknown, lines)
+            _emit_paragraph(ctx.notes[k], ctx)
 
 
-def _emit_piece(piece, skipping, notes, math, labels, macros, unknown, lines):
+def _emit_piece(piece, skipping, ctx):
     if piece.startswith("\x02"):
         h = piece.strip("\x02")
         if "\x04" in h:
             a, t, _ = h.split("\x04")
-            h = a + _restore_math(text_clean(t, labels, macros, unknown), math)
+            h = a + _restore_math(
+                text_clean(t, ctx.labels, ctx.macros, ctx.unknown), ctx.math
+            )
         skipping = bool(re.search(r"acknowledg", h, re.I))  # not part of the argument
         if not skipping:
-            lines.append(h)
+            ctx.lines.append(h)
         return skipping
     if piece and not skipping:
-        _emit_paragraph(piece, notes, math, labels, macros, unknown, lines)
+        _emit_paragraph(piece, ctx)
     return skipping
 
 
-def _emit_tex_body(body, notes, math, labels, macros, unknown, lines):
+def _emit_tex_body(body, ctx):
     skipping = False
     for chunk in re.split(r"\n\s*\n", body):
         chunk = chunk.strip()
         if not chunk:
             continue
-        lines.append("")
+        ctx.lines.append("")
         for piece in re.split(r"(\x02.*?\x02)", chunk, flags=re.S):
-            skipping = _emit_piece(
-                piece.strip(), skipping, notes, math, labels, macros, unknown, lines
-            )
+            skipping = _emit_piece(piece.strip(), skipping, ctx)
 
 
 def from_tex(path, source, first_section=1):
@@ -742,14 +763,15 @@ def from_tex(path, source, first_section=1):
     body = re.split(
         r"\\begin\{thebibliography\}|\\bibliography\{|\\printbibliography", body
     )[0]
-    title, authors, macros = _extract_tex_meta(pre, body, path.stem)
+    meta = _extract_tex_meta(pre, body, path.stem)
     body, labels = number(body, pre, first_section)
     body, math = _extract_math(body)
     body, notes = _strip_non_prose(body)
     body = _rewrite_structure(body)
-    lines = _header_lines(title, authors, source, labels, macros)
+    lines = _header_lines(meta, source, labels)
     unknown = Counter()
-    _emit_tex_body(body, notes, math, labels, macros, unknown, lines)
+    ctx = TexEmitContext(notes, math, labels, meta.macros, unknown, lines)
+    _emit_tex_body(body, ctx)
     return lines, unknown, len(math)
 
 
