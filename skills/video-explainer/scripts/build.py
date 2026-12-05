@@ -34,6 +34,8 @@ import re
 import subprocess
 import sys
 import wave
+from dataclasses import dataclass, field
+from typing import Any
 
 sys.dont_write_bytecode = (
     True  # no __pycache__ next to the scripts or in the delivery folder
@@ -804,6 +806,61 @@ ASS_HEADER = [
 ]
 
 
+@dataclass(frozen=True)
+class VoiceConfig:
+    order: list[str]
+    en_tempo: float
+    en_gap: float
+    en_qwen: str | None
+    voice: str
+    rate: float
+
+
+@dataclass(frozen=True)
+class BuildEnv:
+    mod: Any
+    work: pathlib.Path
+    out: pathlib.Path
+    cache: pathlib.Path
+    voice: VoiceConfig
+
+
+@dataclass(frozen=True)
+class FrameBundle:
+    deck: list[str]
+    hand: list[str]
+    chunks: list[tuple[str, str | None]]
+    motions: list[tuple[Any, ...]]
+    fstart: list[int]
+    where: list[tuple[int, int, str]]
+
+
+@dataclass(frozen=True)
+class ScriptPlan:
+    plan: list[tuple[Any, ...]]
+    en_all: list[str]
+    zh_all: list[str]
+
+
+@dataclass
+class TimelineState:
+    audio: bytearray
+    track: dict[str, bytearray]
+    cues: list[tuple[float, float, str]] = field(default_factory=list)
+    zcues: list[tuple[float, float, str]] = field(default_factory=list)
+    durs: list[float] = field(default_factory=list)
+    starts: list[float] = field(default_factory=list)
+    word_total: int = 0
+    t: float = LEAD
+
+
+@dataclass(frozen=True)
+class PassContext:
+    pcm_of: dict[str, dict[str, bytes]]
+    en_gap: float
+    state: TimelineState
+
+
 def _parse_args(argv):
     flags = {a for a in argv if a in ("--check", "--audio-only")}
     args = [a for a in argv if a not in flags]
@@ -816,7 +873,7 @@ def _parse_args(argv):
     return check_only, audio_only, script, out, work, voice, rate
 
 
-def _voice_config(mod):
+def _voice_config(mod, voice, rate):
     order = getattr(mod, "VOICE", "en").split(
         "+"
     )  # "en", "zh", "zh+en" or "en+zh": passes per chunk
@@ -829,7 +886,7 @@ def _voice_config(mod):
     en_qwen = getattr(
         mod, "EN_SPEAKER", None
     )  # a Qwen3 English speaker ("Aiden") instead of Phonon
-    return order, en_tempo, en_gap, en_qwen
+    return VoiceConfig(order, en_tempo, en_gap, en_qwen, voice, rate)
 
 
 def _collect_frames(frames, zh_voice, voice_name):
@@ -855,7 +912,7 @@ def _collect_frames(frames, zh_voice, voice_name):
     hand.append(r"\end{document}")
     if zh_voice and any(zh is None for _, zh in chunks):
         sys.exit(f"VOICE = '{voice_name}' needs a Chinese text in every chunk")
-    return deck, hand, chunks, motions, fstart, where
+    return FrameBundle(deck, hand, chunks, motions, fstart, where)
 
 
 def _build_plan(chunks):
@@ -885,12 +942,14 @@ def _build_plan(chunks):
         if stray:
             sys.exit(f"chunk {i}: unsafe subtitle glyphs {stray}: {en}")
         plan.append((extra, en_s, en_t, zh_s, zh_t))
-    return plan, en_all, zh_all
+    return ScriptPlan(plan, en_all, zh_all)
 
 
-def _check_style_and_budget(mod, work, plan, en_all, zh_all, order, en_tempo, en_gap):
-    line, details, errors = style.report(en_all, zh_all, getattr(mod, "TERMS", []))
-    (work / "style.txt").write_text(
+def _check_style_and_budget(env, script_plan):
+    line, details, errors = style.report(
+        script_plan.en_all, script_plan.zh_all, getattr(env.mod, "TERMS", [])
+    )
+    (env.work / "style.txt").write_text(
         "\n".join(errors + details) + "\n", encoding="utf-8"
     )
     print(line)
@@ -898,7 +957,10 @@ def _check_style_and_budget(mod, work, plan, en_all, zh_all, order, en_tempo, en
         sys.exit("\n".join(errors))
 
     # Stop before synthesizing speech if the script has no budget or runs over MINUTES.
-    budget, sec = getattr(mod, "MINUTES", None), forecast(plan, order, en_tempo, en_gap)
+    budget = getattr(env.mod, "MINUTES", None)
+    sec = forecast(
+        script_plan.plan, env.voice.order, env.voice.en_tempo, env.voice.en_gap
+    )
     if not budget:
         sys.exit(
             f"set MINUTES, the length budget at 1x: this script runs about {sec / 60:.1f} min"
@@ -913,20 +975,22 @@ def _check_style_and_budget(mod, work, plan, en_all, zh_all, order, en_tempo, en
         )
 
 
-def _render_slides(work, deck, hand, chunks, fstart, where):
-    log = latex(work, "steps", "".join(deck))  # one page per reveal: the video frames
+def _render_slides(work, bundle):
+    log = latex(
+        work, "steps", "".join(bundle.deck)
+    )  # one page per reveal: the video frames
     bad = re.findall(r"Overfull \\[vh]box \(([\d.]+)pt too \w+\)", log)
     if bad:
         print("overfull boxes (pt):", bad)
     latex(
-        work, "slides", "".join(hand)
+        work, "slides", "".join(bundle.hand)
     )  # one page per frame, final state: the slides to deliver
     pages = pngs(work, "steps.pdf", "p")
-    if len(pages) != len(chunks):
-        sys.exit(f"{len(pages)} pages vs {len(chunks)} chunks")
-    finals = [g - 1 for g in fstart[1:] + [len(chunks)]]
+    if len(pages) != len(bundle.chunks):
+        sys.exit(f"{len(pages)} pages vs {len(bundle.chunks)} chunks")
+    finals = [g - 1 for g in bundle.fstart[1:] + [len(bundle.chunks)]]
     sheets(work, [pages[g] for g in finals])
-    check_pages(work, where, set(finals))
+    check_pages(work, bundle.where, set(finals))
     return pages
 
 
@@ -947,25 +1011,26 @@ def _render_motions(work, motions):
     return mframes
 
 
-def _synthesize_speech(mod, plan, order, cache, voice, rate, en_tempo, en_qwen):
+def _synthesize_speech(env, plan):
     pcm_of = {}
-    if "zh" in order:
+    v = env.voice
+    if "zh" in v.order:
         zh_say = [spoken(s, zt) for _, _, _, zs, zt in plan for s in zs]
         # Serena ("warm, gentle"), pitched about 10% higher: the owner's choice on 2026-11-13.
         pcm_of["zh"] = synth_qwen(
             zh_say,
-            cache,
-            getattr(mod, "ZH_SPEAKER", "Serena"),
+            env.cache,
+            getattr(env.mod, "ZH_SPEAKER", "Serena"),
             "Chinese",
             1.0,
-            getattr(mod, "ZH_PITCH", 1.10),
+            getattr(env.mod, "ZH_PITCH", 1.10),
         )
-    if "en" in order:
+    if "en" in v.order:
         en_say = [spoken(s, et) for _, es, et, _, _ in plan for s in es]
         pcm_of["en"] = (
-            synth_qwen(en_say, cache, en_qwen, "English", en_tempo)
-            if en_qwen
-            else synth_en(en_say, cache, voice, rate, en_tempo)
+            synth_qwen(en_say, env.cache, v.en_qwen, "English", v.en_tempo)
+            if v.en_qwen
+            else synth_en(en_say, env.cache, v.voice, v.rate, v.en_tempo)
         )
     return pcm_of
 
@@ -979,62 +1044,62 @@ def _append_timed_cues(cues, texts, start_t, dur):
         cur += d
 
 
-def _append_pass(lang, chunk_plan, pcm_of, en_gap, audio, track, cues, zcues, t):
+def _append_pass(lang, chunk_plan, ctx):
     en_s, en_t, zh_s, zh_t = chunk_plan
-    gap_s = en_gap if lang == "en" else SENT_GAP
+    st = ctx.state
+    gap_s = ctx.en_gap if lang == "en" else SENT_GAP
     for j, s in enumerate(en_s):
         text = spoken(zh_s[j], zh_t) if lang == "zh" else spoken(s, en_t)
-        pcm = pcm_of[lang][text]
+        pcm = ctx.pcm_of[lang][text]
         dur = len(pcm) / 2 / RATE_HZ
         # Both subtitle lines show the same sentence pair, timed to whichever voice speaks it.
         _append_timed_cues(
-            cues, [render(p, en_t, 0) for p in cue_split(s, en_t)], t, dur
+            st.cues, [render(p, en_t, 0) for p in cue_split(s, en_t)], st.t, dur
         )
         if zh_s:
             _append_timed_cues(
-                zcues, zh_split(render(zh_s[j], zh_t, 0).strip()), t, dur
+                st.zcues, zh_split(render(zh_s[j], zh_t, 0).strip()), st.t, dur
             )
-        audio += pcm
-        track[lang] += pcm + silence(0.3)
-        t += dur
+        st.audio += pcm
+        st.track[lang] += pcm + silence(0.3)
+        st.t += dur
         if j < len(en_s) - 1:
-            audio += silence(gap_s)
-            t += gap_s
-    return t
+            st.audio += silence(gap_s)
+            st.t += gap_s
 
 
-def _assemble_timeline(plan, order, pcm_of, en_gap):
-    audio = bytearray(silence(LEAD))
-    track = {
-        v: bytearray() for v in order
-    }  # each language alone, for the transcript check
-    t = LEAD
-    cues, zcues, durs, starts = [], [], [], []
-    word_total = 0
+def _assemble_timeline(plan, voice_cfg, pcm_of):
+    state = TimelineState(
+        audio=bytearray(silence(LEAD)),
+        track={
+            v: bytearray() for v in voice_cfg.order
+        },  # each language alone, for the transcript check
+    )
+    pass_ctx = PassContext(pcm_of, voice_cfg.en_gap, state)
     for i, (extra, en_s, en_t, zh_s, zh_t) in enumerate(plan):
-        start = t if i else 0.0
-        starts.append(start)
-        word_total += sum(len(spoken(s, en_t).split()) for s in en_s)
+        start = state.t if i else 0.0
+        state.starts.append(start)
+        state.word_total += sum(len(spoken(s, en_t).split()) for s in en_s)
         chunk_plan = (en_s, en_t, zh_s, zh_t)
-        for n_pass, lang in enumerate(order):
+        for n_pass, lang in enumerate(voice_cfg.order):
             if n_pass:
-                audio += silence(LANG_GAP)
-                t += LANG_GAP
-            t = _append_pass(
-                lang, chunk_plan, pcm_of, en_gap, audio, track, cues, zcues, t
-            )
+                state.audio += silence(LANG_GAP)
+                state.t += LANG_GAP
+            _append_pass(lang, chunk_plan, pass_ctx)
         gap = CHUNK_GAP + extra
-        audio += silence(gap)
-        t += gap
-        durs.append(t - start)
-    audio += silence(TAIL)
-    durs[-1] += TAIL
-    t += TAIL
-    return audio, track, cues, zcues, durs, starts, word_total, t
+        state.audio += silence(gap)
+        state.t += gap
+        state.durs.append(state.t - start)
+    state.audio += silence(TAIL)
+    state.durs[-1] += TAIL
+    state.t += TAIL
+    return state
 
 
-def _write_wavs(work, order, audio, track):
-    for name, data in [("audio", audio)] + [(f"audio_{v}", track[v]) for v in order]:
+def _write_wavs(work, order, timeline):
+    for name, data in [("audio", timeline.audio)] + [
+        (f"audio_{v}", timeline.track[v]) for v in order
+    ]:
         with wave.open(str(work / f"{name}.wav"), "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)
@@ -1043,9 +1108,9 @@ def _write_wavs(work, order, audio, track):
     (work / "voice.json").write_text(json.dumps(order))
 
 
-def _write_pages_manifest(work, pages, durs, starts, mframes):
+def _write_pages_manifest(work, pages, timeline, mframes):
     windows, lines = [], []
-    for g, (p, d) in enumerate(zip(pages, durs)):
+    for g, (p, d) in enumerate(zip(pages, timeline.durs)):
         mf = mframes.get(g, [])
         if not mf:
             lines.append(f"file '{p.name}'\nduration {d:.4f}\n")
@@ -1055,7 +1120,7 @@ def _write_pages_manifest(work, pages, durs, starts, mframes):
             sys.exit(
                 f"chunk {g}: motion of {motion_dur:.1f}s is longer than its narration"
             )
-        windows.append((starts[g], starts[g] + motion_dur))
+        windows.append((timeline.starts[g], timeline.starts[g] + motion_dur))
         lines += [f"file '{q.name}'\nduration {1 / FPS:.5f}\n" for q in mf]
         lines.append(f"file '{p.name}'\nduration {d - motion_dur:.4f}\n")
     lines.append(f"file '{pages[-1].name}'\n")
@@ -1075,20 +1140,20 @@ def _write_subtitles(work, cues, zcues):
     (work / "subs.ass").write_text("\n".join(ass) + "\n", encoding="utf-8")
 
 
-def _write_chapters(work, mod, starts, fstart, total_sec):
+def _write_chapters(work, mod, timeline, fstart):
     # Chapters: one per knowledge point, so a viewer can skip a part they already know.
     marks = [(0.0, "Start")]
     kps, prev = getattr(mod, "KPS", {}), None
     for n, f in enumerate(mod.FRAMES):
         k, last = meta(f).get("kp"), n == len(mod.FRAMES) - 1
         if k is not None and k != prev:
-            marks.append((starts[fstart[n]], kps.get(k, f"Part {k}")))
+            marks.append((timeline.starts[fstart[n]], kps.get(k, f"Part {k}")))
         elif k is None and n and (last or prev is not None):
-            marks.append((starts[fstart[n]], "Recap" if last else "Review"))
+            marks.append((timeline.starts[fstart[n]], "Recap" if last else "Review"))
         prev = k
     chap = [";FFMETADATA1", f"title={getattr(mod, 'TITLE', 'Video')}"]
     for j, (a, name) in enumerate(marks):
-        b = marks[j + 1][0] if j + 1 < len(marks) else total_sec
+        b = marks[j + 1][0] if j + 1 < len(marks) else timeline.t
         chap += [
             "[CHAPTER]",
             "TIMEBASE=1/1000",
@@ -1210,19 +1275,19 @@ def main():
 
     mod = load(script)
     PRON.update(getattr(mod, "PRON", {}))
-    order, en_tempo, en_gap, en_qwen = _voice_config(mod)
+    voice_cfg = _voice_config(mod, voice, rate)
+    env = BuildEnv(mod, work, out, cache, voice_cfg)
     check_plan(mod)
-    global SPINE
-    SPINE = check_spine(mod)
+    SPINE[:] = check_spine(mod)
     check_sources(mod)
 
-    deck, hand, chunks, motions, fstart, where = _collect_frames(
-        mod.FRAMES, "zh" in order, getattr(mod, "VOICE", "en")
+    bundle = _collect_frames(
+        mod.FRAMES, "zh" in voice_cfg.order, getattr(mod, "VOICE", "en")
     )
-    plan, en_all, zh_all = _build_plan(chunks)
-    _check_style_and_budget(mod, work, plan, en_all, zh_all, order, en_tempo, en_gap)
-    pages = _render_slides(work, deck, hand, chunks, fstart, where)
-    mframes = {} if audio_only else _render_motions(work, motions)
+    script_plan = _build_plan(bundle.chunks)
+    _check_style_and_budget(env, script_plan)
+    pages = _render_slides(work, bundle)
+    mframes = {} if audio_only else _render_motions(work, bundle.motions)
 
     if check_only:
         print(
@@ -1230,33 +1295,31 @@ def main():
         )
         return
 
-    pcm_of = _synthesize_speech(mod, plan, order, cache, voice, rate, en_tempo, en_qwen)
-    audio, track, cues, zcues, durs, starts, word_total, total_sec = _assemble_timeline(
-        plan, order, pcm_of, en_gap
-    )
-    _write_wavs(work, order, audio, track)
-    _write_pages_manifest(work, pages, durs, starts, mframes)
-    _write_subtitles(work, cues, zcues)
+    pcm_of = _synthesize_speech(env, script_plan.plan)
+    timeline = _assemble_timeline(script_plan.plan, voice_cfg, pcm_of)
+    _write_wavs(work, voice_cfg.order, timeline)
+    _write_pages_manifest(work, pages, timeline, mframes)
+    _write_subtitles(work, timeline.cues, timeline.zcues)
 
     if audio_only:
         print(
-            f"audio only: audio.wav and subs.ass in {work}; seconds={total_sec:.1f} (2x: {total_sec / 120:.1f} min)"
+            f"audio only: audio.wav and subs.ass in {work}; seconds={timeline.t:.1f} (2x: {timeline.t / 120:.1f} min)"
         )
         if FLAGGED:
             print("speech length outliers after retries:", FLAGGED)
         return
 
-    _write_chapters(work, mod, starts, fstart, total_sec)
-    _render_video(work, out, total_sec)
+    _write_chapters(work, mod, timeline, bundle.fstart)
+    _render_video(work, out, timeline.t)
     _write_learner_and_drill(work, mod)
 
     if FLAGGED:
         print("speech length outliers after retries:", FLAGGED)
-    longest = max(len(c[2]) for c in cues)
-    shortest = min(b - a for a, b, _ in cues)
+    longest = max(len(c[2]) for c in timeline.cues)
+    shortest = min(b - a for a, b, _ in timeline.cues)
     print(
-        f"pages={len(pages)} cues={len(cues)} zh_cues={len(zcues)} motions={len(motions)} words={word_total} "
-        f"seconds={total_sec:.1f} (2x: {total_sec / 120:.1f} min) longest_cue_chars={longest} shortest_cue={shortest:.2f}s"
+        f"pages={len(pages)} cues={len(timeline.cues)} zh_cues={len(timeline.zcues)} motions={len(bundle.motions)} words={timeline.word_total} "
+        f"seconds={timeline.t:.1f} (2x: {timeline.t / 120:.1f} min) longest_cue_chars={longest} shortest_cue={shortest:.2f}s"
     )
 
 
