@@ -97,69 +97,60 @@ class Glossary:
         for path in paths:
             self.load(path)
 
+    def _load_directive(self, line):
+        if line.startswith("!depth"):
+            self.depth = int(line.split()[1])
+            return True
+        if line.startswith("!memory"):
+            self.memory = float(line.split()[1])
+            return True
+        if line.startswith("!readout"):  # `!readout maps`: category-theory readout
+            READOUT.add(line.split()[1])
+            return True
+        if line.startswith("!tex "):  # `!tex \sC => C` or `!tex \foo => @font`
+            a, _, b = line[5:].partition("=>")
+            a, b = a.strip(), b.strip()
+            if b == "@font":
+                FONT.add(a)
+            else:
+                SAY[a] = b
+            return True
+        if line.startswith(">>"):
+            a, _, b = line[2:].partition("=>")
+            self.fixes.append((a.strip(), b.strip()))
+            return True
+        return False
+
+    def _parse_entry(self, line, loc):
+        left, defn = (x.strip() for x in line.split(" = ", 1))
+        scopes = re.findall(r"\s@([\w-]+)", " " + defn)
+        defn = re.sub(r"(\s@[\w-]+)+\s*$", "", " " + defn).strip()
+        defn, _, short = (x.strip() for x in defn.partition(" | "))
+        m = re.match(r'\$(.+?)\$\s*(?:"(.*?)")?$', left)
+        if m:
+            tex = m.group(1).strip()
+            e = Entry(tex, "sym", [], tex, m.group(2) or tex, defn, scopes, loc)
+            e.short = short or None
+            return e
+        kind, base = "noun", False
+        while left.startswith(("(adj)", "(base)")):
+            if left.startswith("(adj)"):
+                kind, left = "adj", left[5:].strip()
+            else:
+                base, left = True, left[6:].strip()
+        forms = [f.strip() for f in left.split(";") if f.strip()]
+        e = Entry(forms[0], kind, forms, None, None, defn, scopes, loc)
+        e.base, e.short = base, short or None
+        return e
+
     def load(self, path):
         for n, line in enumerate(path.read_text().splitlines(), 1):
             line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("!depth"):
-                self.depth = int(line.split()[1])
-                continue
-            if line.startswith("!memory"):
-                self.memory = float(line.split()[1])
-                continue
-            if line.startswith(
-                "!readout"
-            ):  # `!readout maps`: notation of category theory (see auto_say)
-                READOUT.add(line.split()[1])
-                continue
-            if line.startswith(
-                "!tex "
-            ):  # `!tex \sC => C`: how the automatic read-out says a TeX command
-                a, _, b = line[5:].partition("=>")
-                a, b = a.strip(), b.strip()
-                if b == "@font":  # a command whose argument is read out, like \mathrm
-                    FONT.add(a)
-                else:
-                    SAY[a] = b
-                continue
-            if line.startswith(">>"):
-                a, _, b = line[2:].partition("=>")
-                self.fixes.append((a.strip(), b.strip()))
+            if not line or line.startswith("#") or self._load_directive(line):
                 continue
             if " = " not in line:
                 die(f"{path.name}:{n}: expected 'forms = definition'")
-            left, defn = (x.strip() for x in line.split(" = ", 1))
-            scopes = re.findall(r"\s@([\w-]+)", " " + defn)
-            defn = re.sub(r"(\s@[\w-]+)+\s*$", "", " " + defn).strip()
-            defn, _, short = (x.strip() for x in defn.partition(" | "))
-            m = re.match(r'\$(.+?)\$\s*(?:"(.*?)")?$', left)
-            if m:
-                tex = m.group(1).strip()
-                e = Entry(
-                    tex,
-                    "sym",
-                    [],
-                    tex,
-                    m.group(2) or tex,
-                    defn,
-                    scopes,
-                    f"{path.name}:{n}",
-                )
-                e.short = short or None
-            else:
-                kind, base = "noun", False
-                while left.startswith(("(adj)", "(base)")):
-                    if left.startswith("(adj)"):
-                        kind, left = "adj", left[5:].strip()
-                    else:
-                        base, left = True, left[6:].strip()
-                forms = [f.strip() for f in left.split(";") if f.strip()]
-                e = Entry(
-                    forms[0], kind, forms, None, None, defn, scopes, f"{path.name}:{n}"
-                )
-                e.base, e.short = base, short or None
-            self.entries.append(e)
+            self.entries.append(self._parse_entry(line, f"{path.name}:{n}"))
 
     def live(self, scope):
         """Entries that apply in this scope. A scoped entry beats an unscoped one with the same form."""
@@ -193,16 +184,24 @@ class Glossary:
             self._re[scope] = (rx, table, syms)
         return self._re[scope]
 
+    @staticmethod
+    def _singular_line(form, forms):
+        for end, new in (("ies", "y"), ("ices", "ix"), ("es", ""), ("s", "")):
+            if form.endswith(end):
+                cand = form[: len(form) - len(end)] + new
+                if cand in forms:
+                    return forms[cand].line
+        return None
+
     def family(self, e):
         """One name for an entry and for the entry that is its singular or plural: the listener learns them as one."""
         if not hasattr(self, "_fam"):
             forms = {f.lower(): x for x in self.entries for f in x.forms}
             self._fam = {}
-            for f, x in forms.items():
-                for end, new in (("ies", "y"), ("ices", "ix"), ("es", ""), ("s", "")):
-                    if f.endswith(end) and f[: len(f) - len(end)] + new in forms:
-                        self._fam[x.line] = forms[f[: len(f) - len(end)] + new].line
-                        break
+            for form, x in forms.items():
+                sing = self._singular_line(form, forms)
+                if sing is not None:
+                    self._fam[x.line] = sing
         return self._fam.get(e.line, e.line) if e.line else e.key
 
     def find(self, name, scope):
@@ -306,21 +305,27 @@ def def_plain(text):
     return DMATH.sub(lambda m: " " * len(m.group(0)), text) if "$" in text else text
 
 
+def _add_seg_math(jobs, pre, seg):
+    kind = seg[0]
+    if kind in ("imath", "dmath"):
+        jobs[sha(pre, seg[1], kind)] = (seg[1], kind == "dmath")
+        return
+    if kind == "wsym":
+        jobs[sha(pre, seg[2], "imath")] = (seg[2], False)
+        return
+    if kind != "def":
+        return
+    for m in DMATH.finditer(seg[3]):
+        tex = m.group(1).strip()
+        jobs[sha(pre, tex, "imath")] = (tex, False)
+
+
 def math_jobs(beats, pre):
     """Every formula that the frames show: {id: (tex, display)}."""
     jobs = {}
     for b in beats:
         for s in b.segs:
-            if s[0] in ("imath", "dmath"):
-                jobs[sha(pre, s[1], s[0])] = (s[1], s[0] == "dmath")
-            elif s[0] == "wsym":
-                jobs[sha(pre, s[2], "imath")] = (s[2], False)
-            elif s[0] == "def":
-                for m in DMATH.finditer(s[3]):
-                    jobs[sha(pre, m.group(1).strip(), "imath")] = (
-                        m.group(1).strip(),
-                        False,
-                    )
+            _add_seg_math(jobs, pre, s)
     return jobs
 
 
@@ -537,6 +542,13 @@ def auto_split(raw, G, scope, section, say_memo, mem=None):
     return [part + marks for part in split(core, terms(core))]
 
 
+def _match_symbol(toks, i, syms):
+    for e in syms:
+        if toks[i : i + len(e.toks)] == e.toks:
+            return e
+    return None
+
+
 def colourise(tex, syms, excl, order):
     """Mark glossary symbols inside a formula. Returns the token list with (entry, tokens) groups."""
     found = [
@@ -546,35 +558,25 @@ def colourise(tex, syms, excl, order):
     toks, gap = [t for t, _ in found], [g for _, g in found]
     out, gaps, i = Marked(), [], 0
     while i < len(toks):
-        # a letter inside \mathbb{R} or \mathcal{R}_{k-1} is not the symbol R: only an entry that has the font
-        # command itself (it starts at the command) can match there
+        # A letter inside \mathbb{R} or \mathcal{R}_{k-1} is not the symbol R:
+        # only an entry starting at the font command itself may match there.
         infont = i >= 2 and toks[i - 1] == "{" and toks[i - 2] in FONT
-        if not infont:
-            for e in syms:
-                n = len(e.toks)
-                if toks[i : i + n] == e.toks:
-                    if (
-                        e.key in excl
-                    ):  # `[-key]`: the symbol stays plain, and a shorter symbol
-                        out.extend(
-                            toks[i : i + n]
-                        )  # inside it (R in \mathcal{R}_k) is not matched either
-                        gaps.extend((g, None) for g in gap[i : i + n])
-                        i += n
-                        break
-                    order.setdefault(e.key, e)
-                    out.append((e, toks[i : i + n]))
-                    gaps.append((gap[i], gap[i : i + n]))
-                    i += n
-                    break
-            else:
-                out.append(toks[i])
-                gaps.append((gap[i], None))
-                i += 1
-        else:
+        matched = None if infont else _match_symbol(toks, i, syms)
+        if matched is None:
             out.append(toks[i])
             gaps.append((gap[i], None))
             i += 1
+            continue
+        n = len(matched.toks)
+        if matched.key in excl:
+            # `[-key]`: keep the symbol plain and prevent shorter symbols inside it from matching.
+            out.extend(toks[i : i + n])
+            gaps.extend((g, None) for g in gap[i : i + n])
+        else:
+            order.setdefault(matched.key, matched)
+            out.append((matched, toks[i : i + n]))
+            gaps.append((gap[i], gap[i : i + n]))
+        i += n
     out.gaps = gaps
     return out
 
@@ -920,6 +922,228 @@ def tex_of(marked, colour, circled):
     return tex_join(parts, [g for g, _ in marked.gaps])
 
 
+def _scan_text(s, rx, table, excl, items, order):
+    p = 0
+    for m in rx.finditer(s) if rx else []:
+        e = table[m.group(0).lower()]
+        if e.key in excl:
+            continue
+        if m.start() > p:
+            items.append(["text", s[p : m.start()]])
+        items.append(["term", m.group(0), e])
+        order.setdefault(e.key, e)
+        p = m.end()
+    if p < len(s):
+        items.append(["text", s[p:]])
+
+
+def _resolve_formula_say(tex, say, marked, b, G, say_memo, inside_meaning=False):
+    memo_key = " ".join(textoks(tex))
+    if say is None:
+        say = say_memo.get(memo_key)
+    if say is not None:
+        if not inside_meaning:
+            say_memo[memo_key] = say
+        return say
+    whole = G.find(tex, b.scope)
+    say = whole.say if whole and whole.kind == "sym" else auto_say(marked)
+    if say is not None:
+        return say
+    where = " inside a meaning" if inside_meaning else ""
+    b.problems.append(f"formula ${tex}${where} has no [[spoken form]]")
+    b.unsaid.append(tex)
+    return ""
+
+
+def _tokenize_beat(b, G, rx, table, syms, excl, say_memo):
+    items, pos, order = [], 0, {}
+    for m in TOK.finditer(b.raw):
+        if m.start() > pos:
+            _scan_text(b.raw[pos : m.start()], rx, table, excl, items, order)
+        pos = m.end()
+        if m.group(1) is not None or m.group(3) is not None:
+            disp = m.group(1) is not None
+            tex = (m.group(1) if disp else m.group(3)).strip()
+            say = m.group(2) if disp else m.group(4)
+            marked = colourise(tex, syms, excl, order)
+            say = _resolve_formula_say(tex, say, marked, b, G, say_memo)
+            items.append(["dmath" if disp else "imath", marked, say])
+            continue
+        if m.group(6) is not None:
+            e = G.find(m.group(6).strip(), b.scope)
+            if not e:
+                b.problems.append(
+                    f"<{m.group(6)}> is not in the glossary for this scope"
+                )
+                continue
+            order.setdefault(e.key, e)
+            items.append(["place", e, m.group(7)])
+            continue
+        if m.group(8) is not None:
+            e = Entry(
+                m.group(8).strip(), "noun", [], None, None, m.group(9).strip(), [], 0
+            )
+            order.setdefault(e.key, e)
+            items.append(["term", e.key, e])
+    if pos < len(b.raw):
+        _scan_text(b.raw[pos:], rx, table, excl, items, order)
+    return items, order
+
+
+def _assign_colours(shown, prev):
+    """Keep the colour a term had in the previous beat, then fill from the start of the palette."""
+    colour = {}
+    free = list(range(1, HARD_TERMS + 1))
+    for k in shown:
+        if prev.get(k) in free:
+            colour[k] = prev[k]
+            free.remove(prev[k])
+    for k in shown:
+        if k not in colour:  # past six terms the colours repeat
+            colour[k] = free.pop(0) if free else 1 + len(colour) % HARD_TERMS
+    return colour
+
+
+def _settle_def_math(text, b, G, say_memo):
+    """Give each formula inside a meaning its spoken form: $tex$ becomes $tex$[[words]]."""
+    if "$" not in text:
+        return text
+
+    def one(m):
+        tex = m.group(1).strip()
+        marked = colourise(tex, [], set(), {})
+        say = _resolve_formula_say(
+            tex, m.group(2), marked, b, G, say_memo, inside_meaning=True
+        )
+        return f"${tex}$[[{say}]]"
+
+    return DMATH.sub(one, text)
+
+
+def _singular_head(word, entry):
+    if (
+        entry.forms
+        and word.lower() != entry.forms[0].lower()
+        and word.lower().endswith("s")
+        and not entry.forms[0].lower().endswith("s")
+    ):
+        return entry.forms[0]
+    return word
+
+
+def _collect_gloss(e, text, root, layer, env):
+    """`!depth N`: collect glossary words inside a definition for the follow-up pages."""
+    rx, table, G, b, excl, inline, helped, mem, say_memo = env
+    if not rx or layer >= G.depth:
+        return []
+    own, found = {f.lower() for f in e.forms}, []
+    for m in rx.finditer(def_plain(text)):
+        word = m.group(0)
+        h = table[word.lower()]
+        fam = G.family(h)
+        if (
+            word.lower() in own
+            or fam in inline
+            or h.key in excl
+            or h.base
+            or fam == G.family(e)
+        ):
+            continue
+        st = mem.either(fam) if mem else "new"
+        if st == "known" or fam in helped:
+            continue
+        helped.add(fam)
+        found.append(word)
+        b.told_side.append(fam)
+        head = _singular_head(word, h)
+        item = [
+            root,
+            head,
+            [],
+            layer,
+            _settle_def_math(h.short or h.defn, b, G, say_memo),
+        ]
+        b.more.append(
+            item
+        )  # append before helpers so each word precedes the words it uses
+        if st == "new":
+            item[2] = _collect_gloss(h, item[4], root, layer + 1, env)
+    return found
+
+
+def _place_term_def(items, i, e, segs, after, put_def):
+    nxt = items[i + 1] if i + 1 < len(items) else None
+    nx2 = items[i + 2] if i + 2 < len(items) else None
+    blank = nxt and nxt[0] == "text" and not nxt[1].strip()
+    if e.kind == "adj" and blank and nx2 and nx2[0] == "term":
+        after.setdefault(i + 2, []).append(
+            e
+        )  # adjective before another term: define after it
+        return
+    if e.kind != "adj" and blank and nx2 and nx2[0] == "imath":
+        after.setdefault(i + 2, []).append(e)  # "genus $g$": define after the symbol
+        return
+    if nxt and nxt[0] == "text":
+        m = ADJ_STOP.search(nxt[1]) if e.kind == "adj" else NUM_AFTER.match(nxt[1])
+        cut = (m.start() if e.kind == "adj" else m.end()) if m else 0
+        if cut:
+            segs.append(("text", nxt[1][:cut]))
+            nxt[1] = nxt[1][cut:]
+    put_def(e)
+
+
+def _append_where_clause(where, b, segs, words_for, settle, gloss):
+    tail = ""
+    if segs and segs[-1][0] == "text":
+        m = re.search(r"[.?!,;:]\s*$", segs[-1][1])
+        if m:
+            tail = segs[-1][1][m.start() :].strip()
+            segs[-1] = ("text", segs[-1][1][: m.start()])
+    lead_in = "where " if segs and segs[-1][0] == "dmath" else ", where "
+    segs.append(("text", lead_in))
+    for n, e in enumerate(where):
+        if n:
+            segs.append(("text", ", and " if n == len(where) - 1 else ", "))
+        segs.append(
+            ("wsym", e.key, "\\DVsym{c%d}{%s}" % (b.colour[e.key], e.tex), e.say)
+        )
+        segs.append(("text", " is "))
+        text = settle(words_for(e))
+        segs.append(("def", e.key, "", text, gloss(e, text, e.key)))
+    segs.append(
+        ("text", tail or ("." if b.raw.rstrip().endswith(("$$", "]]")) else ""))
+    )
+
+
+def _compose_item(items, i, b, state, put_def):
+    done, placed, level, circled, where, segs, after = state
+    it = items[i]
+    kind = it[0]
+    if kind == "text":
+        segs.append(("text", it[1]))
+        return
+    if kind == "place":
+        if it[2] or level.get(it[1].key):
+            put_def(it[1], it[2])
+        return
+    if kind in ("imath", "dmath"):
+        segs.append((kind, tex_of(it[1], b.colour, circled), it[2]))
+        for t in it[1]:
+            if (
+                isinstance(t, tuple)
+                and t[0].key not in done
+                and t[0].key not in placed
+                and t[0] not in where
+                and level.get(t[0].key)
+            ):
+                where.append(t[0])
+        return
+    e = it[2]
+    segs.append(("term", it[1], e.key))
+    if e.key not in done and e.key not in placed and level.get(e.key):
+        _place_term_def(items, i, e, segs, after, put_def)
+
+
 def compose(b, G, say_memo, prev, helped=None, mem=None, ctx=None):
     """Turn one source line into segments: text, terms, formulas and the definitions put next to them."""
     rx, table, syms = G.words(b.scope)
@@ -930,70 +1154,13 @@ def compose(b, G, say_memo, prev, helped=None, mem=None, ctx=None):
         rx, syms = None, []  # a heading shows its formulas but defines nothing
     excl = {m.group(5).strip() for m in TOK.finditer(b.raw) if m.group(5)}
     excl |= {e.key for k in list(excl) for e in [G.find(k, b.scope)] if e}
-    items, pos, order = [], 0, {}
+    items, order = _tokenize_beat(b, G, rx, table, syms, excl, say_memo)
 
-    def add_text(s):
-        p = 0
-        for m in rx.finditer(s) if rx else []:
-            e = table[m.group(0).lower()]
-            if e.key in excl:
-                continue
-            if m.start() > p:
-                items.append(["text", s[p : m.start()]])
-            items.append(["term", m.group(0), e])
-            order.setdefault(e.key, e)
-            p = m.end()
-        if p < len(s):
-            items.append(["text", s[p:]])
-
-    for m in TOK.finditer(b.raw):
-        if m.start() > pos:
-            add_text(b.raw[pos : m.start()])
-        pos = m.end()
-        if m.group(1) is not None or m.group(3) is not None:
-            disp = m.group(1) is not None
-            tex = (m.group(1) if disp else m.group(3)).strip()
-            say = m.group(2) if disp else m.group(4)
-            marked = colourise(tex, syms, excl, order)
-            memo_key = " ".join(textoks(tex))
-            if say is None:
-                say = say_memo.get(memo_key)
-            if say is None:
-                whole = G.find(tex, b.scope)
-                say = whole.say if whole and whole.kind == "sym" else auto_say(marked)
-                if say is None:
-                    b.problems.append(f"formula ${tex}$ has no [[spoken form]]")
-                    b.unsaid.append(tex)
-                    say = ""
-            else:
-                say_memo[memo_key] = say
-            items.append(["dmath" if disp else "imath", marked, say])
-        elif m.group(6) is not None:
-            e = G.find(m.group(6).strip(), b.scope)
-            if not e:
-                b.problems.append(
-                    f"<{m.group(6)}> is not in the glossary for this scope"
-                )
-                continue
-            order.setdefault(e.key, e)
-            items.append(["place", e, m.group(7)])
-        elif m.group(8) is not None:
-            e = Entry(
-                m.group(8).strip(), "noun", [], None, None, m.group(9).strip(), [], 0
-            )
-            order.setdefault(e.key, e)
-            items.append(["term", e.key, e])
-    if pos < len(b.raw):
-        add_text(b.raw[pos:])
-
-    # what the listener needs now: the definition (new), a reminder (fading or lost), or nothing (known)
-    def state(e):
-        return mem.state(G.family(e)) if mem else "new"
-
+    # What the listener needs now: full definition (new), short reminder (fading/lost), or nothing (known).
     own_words = {it[1].key for it in items if it[0] == "place" and it[2]}
     level = {}
     for k, e in order.items():
-        st = state(e)
+        st = mem.state(G.family(e)) if mem else "new"
         level[k] = (
             "full"
             if k in own_words or st == "new"
@@ -1009,186 +1176,50 @@ def compose(b, G, say_memo, prev, helped=None, mem=None, ctx=None):
     ]  # the sentence itself defines these
     b.todo, b.told_side, b.used = [], [], []
     line_no = int(b.src.rsplit(":", 1)[1]) if b.src.rsplit(":", 1)[-1].isdigit() else 0
-
-    # colours: keep the colour a term had in the beat before, then fill from the start of the palette
-    free = [i for i in range(1, HARD_TERMS + 1)]
-    for k in shown:
-        if prev.get(k) in free:
-            b.colour[k] = prev[k]
-            free.remove(prev[k])
-    for k in shown:
-        if k not in b.colour:  # past six terms the colours repeat
-            b.colour[k] = free.pop(0) if free else 1 + len(b.colour) % HARD_TERMS
+    b.colour = _assign_colours(shown, prev)
 
     placed = {it[1].key for it in items if it[0] == "place"}
     done, circled, where, segs, after, ninline = set(), set(), [], [], {}, [0]
-
     helped = set() if helped is None else helped
     b.more = []
     inline = {G.family(order[k]) for k in shown}
+    gloss_env = (rx, table, G, b, excl, inline, helped, mem, say_memo)
 
     def words_for(e):
-        """The words written for this sentence (NAME.context.txt), else the glossary's: the definition the first
-        time, its reminder later."""
         text = (ctx or {}).get((line_no, e.key))
-        if text is None:
-            if e.line:  # not a one-off term
-                b.todo.append((e, level.get(e.key)))
-            return e.defn if level.get(e.key) == "full" else (e.short or e.defn)
-        b.used.append((e, level.get(e.key), text))
-        return text
+        if text is not None:
+            b.used.append((e, level.get(e.key), text))
+            return text
+        if e.line:  # not a one-off term
+            b.todo.append((e, level.get(e.key)))
+        return e.defn if level.get(e.key) == "full" else (e.short or e.defn)
 
     def settle(text):
-        """Give each formula inside a meaning its spoken form: $tex$ becomes $tex$[[words]]."""
+        return _settle_def_math(text, b, G, say_memo)
 
-        def one(m):
-            tex, say = m.group(1).strip(), m.group(2)
-            key = " ".join(textoks(tex))
-            if say is None:
-                say = say_memo.get(key)
-            if say is None:
-                whole = G.find(tex, b.scope)
-                say = (
-                    whole.say
-                    if whole and whole.kind == "sym"
-                    else auto_say(colourise(tex, [], set(), {}))
-                )
-            if say is None:
-                b.problems.append(
-                    f"formula ${tex}$ inside a meaning has no [[spoken form]]"
-                )
-                b.unsaid.append(tex)
-                say = ""
-            return f"${tex}$[[{say}]]"
-
-        return DMATH.sub(one, text) if "$" in text else text
-
-    def gloss(e, text, root, layer=1):
-        """`!depth N`: the glossary words inside a definition get their own meaning on the page after the beat,
-        N - 1 layers deep, once per sentence. Returns the words of `text` to underline."""
-        if not rx or layer >= G.depth:
-            return []
-        own, found = {f.lower() for f in e.forms}, []
-        for m in rx.finditer(
-            def_plain(text)
-        ):  # the words on the screen: a word inside a spoken form gets no page
-            h = table[m.group(0).lower()]
-            fam = G.family(h)
-            if (
-                m.group(0).lower() in own
-                or fam in inline
-                or h.key in excl
-                or h.base
-                or fam == G.family(e)
-            ):
-                continue  # the sentence itself gives this one, or it is a base word
-            st = mem.either(fam) if mem else "new"
-            if st == "known" or fam in helped:
-                continue  # the listener has it
-            helped.add(fam)
-            found.append(m.group(0))
-            b.told_side.append(fam)
-            head = m.group(
-                0
-            )  # a plural form that shares the singular wording: name the singular
-            if (
-                h.forms
-                and head.lower() != h.forms[0].lower()
-                and head.lower().endswith("s")
-                and not h.forms[0].lower().endswith("s")
-            ):
-                head = h.forms[0]
-            item = [root, head, [], layer, settle(h.short or h.defn)]
-            b.more.append(
-                item
-            )  # before its own helpers: each word is followed by the words it uses
-            if st == "new":
-                item[2] = gloss(h, item[4], root, layer + 1)
-        return found
+    def gloss(e, text, root):
+        return _collect_gloss(e, text, root, 1, gloss_env)
 
     def put_def(e, text=None):
-        kind = "adj" if e.kind == "adj" else "noun"
         text = settle(text or words_for(e))
         if text.startswith("&"):  # own words that carry their own connective
             lead, text = ", ", text[1:].strip()
         else:
-            lead = ", which means " if kind == "adj" else LEADS[ninline[0] % len(LEADS)]
+            lead = (
+                ", which means " if e.kind == "adj" else LEADS[ninline[0] % len(LEADS)]
+            )
             ninline[0] += 1
         segs.append(("def", e.key, lead, text, gloss(e, text, e.key)))
         done.add(e.key)
 
-    i = 0
-    while i < len(items):
-        it = items[i]
-        if it[0] == "text":
-            segs.append(("text", it[1]))
-        elif it[0] == "place":
-            if it[2] or level.get(it[1].key):
-                put_def(it[1], it[2])
-        elif it[0] in ("imath", "dmath"):
-            segs.append((it[0], tex_of(it[1], b.colour, circled), it[2]))
-            for t in it[1]:
-                if (
-                    isinstance(t, tuple)
-                    and t[0].key not in done
-                    and t[0].key not in placed
-                    and t[0] not in where
-                    and level.get(t[0].key)
-                ):
-                    where.append(t[0])
-        else:
-            e = it[2]
-            segs.append(("term", it[1], e.key))
-            if e.key not in done and e.key not in placed and level.get(e.key):
-                nxt = items[i + 1] if i + 1 < len(items) else None
-                nx2 = items[i + 2] if i + 2 < len(items) else None
-                blank = nxt and nxt[0] == "text" and not nxt[1].strip()
-                if e.kind == "adj" and blank and nx2 and nx2[0] == "term":
-                    after.setdefault(i + 2, []).append(
-                        e
-                    )  # adjective before another term: define after that term
-                elif e.kind != "adj" and blank and nx2 and nx2[0] == "imath":
-                    after.setdefault(i + 2, []).append(
-                        e
-                    )  # "genus $g$": define after the symbol
-                elif nxt and nxt[0] == "text":
-                    m = (
-                        ADJ_STOP.search(nxt[1])
-                        if e.kind == "adj"
-                        else NUM_AFTER.match(nxt[1])
-                    )
-                    cut = (m.start() if e.kind == "adj" else m.end()) if m else 0
-                    if cut:
-                        segs.append(("text", nxt[1][:cut]))
-                        nxt[1] = nxt[1][cut:]
-                    put_def(e)
-                else:
-                    put_def(e)
+    state = (done, placed, level, circled, where, segs, after)
+    for i in range(len(items)):
+        _compose_item(items, i, b, state, put_def)
         for e in after.pop(i, []):
             put_def(e)
-        i += 1
 
     if where:
-        tail = ""
-        if segs and segs[-1][0] == "text":
-            m = re.search(r"[.?!,;:]\s*$", segs[-1][1])
-            if m:
-                tail = segs[-1][1][m.start() :].strip()
-                segs[-1] = ("text", segs[-1][1][: m.start()])
-        lead_in = "where " if segs and segs[-1][0] == "dmath" else ", where "
-        segs.append(("text", lead_in))
-        for n, e in enumerate(where):
-            if n:
-                segs.append(("text", ", and " if n == len(where) - 1 else ", "))
-            segs.append(
-                ("wsym", e.key, "\\DVsym{c%d}{%s}" % (b.colour[e.key], e.tex), e.say)
-            )
-            segs.append(("text", " is "))
-            text = settle(words_for(e))
-            segs.append(("def", e.key, "", text, gloss(e, text, e.key)))
-        segs.append(
-            ("text", tail or ("." if b.raw.rstrip().endswith(("$$", "]]")) else ""))
-        )
+        _append_where_clause(where, b, segs, words_for, settle, gloss)
     b.segs = [s for s in segs if not (s[0] == "text" and s[1] == "")]
 
 
@@ -1198,37 +1229,35 @@ def next_char(segs, i):
             t = s[1].lstrip()
             if t:
                 return t[0]
-        elif s[0] == "def":
+            continue
+        if s[0] == "def":
             return "," if s[2] else "A"
-        else:
-            return "A"
+        return "A"
     return None
+
+
+def _piece_of(segs, i):
+    s = segs[i]
+    kind = s[0]
+    if kind == "def":
+        nc = next_char(segs, i)
+        trail = "," if s[2] and nc is not None and nc not in ".,;:?!)" else ""
+        extra = (s[1], s[2], trail, s[4]) + (
+            tuple(s[5:7]) if len(s) > 5 else (None, False)
+        )
+        return ("def", s[3], extra)
+    if kind == "term":
+        return ("term", s[1], s[2])
+    if kind in ("imath", "dmath"):
+        return (kind, s[2], s[1])
+    if kind == "wsym":
+        return ("wsym", s[3], s[2])
+    return ("text", s[1], None)
 
 
 def pieces(b):
     """(kind, shown-or-spoken text, extra) for each segment, with the commas around definitions settled."""
-    out = []
-    for i, s in enumerate(b.segs):
-        if s[0] == "def":
-            nc = next_char(b.segs, i)
-            trail = "," if s[2] and nc is not None and nc not in ".,;:?!)" else ""
-            out.append(
-                (
-                    "def",
-                    s[3],
-                    (s[1], s[2], trail, s[4])
-                    + (tuple(s[5:7]) if len(s) > 5 else (None, False)),
-                )
-            )
-        elif s[0] == "term":
-            out.append(("term", s[1], s[2]))
-        elif s[0] in ("imath", "dmath"):
-            out.append((s[0], s[2], s[1]))
-        elif s[0] == "wsym":
-            out.append(("wsym", s[3], s[2]))
-        else:
-            out.append(("text", s[1], None))
-    return out
+    return [_piece_of(b.segs, i) for i in range(len(b.segs))]
 
 
 def spoken(b):
