@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from .common import HOME, REPO, claude_dir, repo_skills, say
 
@@ -38,7 +39,7 @@ def skill_names() -> set[str]:
 
 
 @functools.cache
-def gh_json(*args: str) -> dict | None:
+def gh_json(*args: str) -> dict[str, Any] | None:
     r = subprocess.run(["gh", *args], capture_output=True, text=True)
     if r.returncode:
         return None
@@ -218,11 +219,9 @@ def _check_memory_sentence(
 def check_memory(path: Path) -> list[str]:
     raw = path.read_text(errors="replace")
     front = raw.split("\n---\n", 1)[0] if raw.startswith("---\n") else ""
-    text = (
-        (re.search(r"^description:\s*(.*)$", front, re.M) or [None, ""])[1]
-        + "\n"
-        + strip_front(raw)
-    )
+    desc_match = re.search(r"^description:\s*(.*)$", front, re.M)
+    desc = desc_match.group(1) if desc_match else ""
+    text = desc + "\n" + strip_front(raw)
     default = file_repo(text)
     out = []
     for para in [p for p in re.split(r"\n\s*\n|\n(?=- )", text) if p.strip()]:

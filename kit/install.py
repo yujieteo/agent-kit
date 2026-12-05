@@ -8,10 +8,6 @@ from pathlib import Path
 from .common import HOME, REPO, repo_skills, roots, say, sha256
 
 
-def _ignore(_dir: str, names: list[str]) -> set[str]:
-    return {n for n in names if n in (".DS_Store", "__pycache__") or n.endswith(".pyc")}
-
-
 def _tree_files(root: Path, base: Path) -> dict[str, Path]:
     out: dict[str, Path] = {}
     for s in repo_skills():
@@ -50,7 +46,11 @@ def cmd_install(_force: bool = False) -> int:
                 shutil.rmtree(dst)
             else:
                 dst.unlink()
-        shutil.copytree(src, dst, ignore=_ignore)
+        shutil.copytree(
+            src,
+            dst,
+            ignore=shutil.ignore_patterns(".DS_Store", "__pycache__", "*.pyc"),
+        )
     return cmd_verify()
 
 

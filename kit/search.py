@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 from collections import Counter
+from collections.abc import Collection
 from pathlib import Path
 
 from .common import HOME, cache_dir, claude_dir, say
@@ -97,7 +98,7 @@ def pi_rows():
         yield from pi_file(f)
 
 
-def build_index(path: Path = DB) -> Counter:
+def build_index(path: Path = DB) -> Counter[str]:
     path.parent.mkdir(parents=True, exist_ok=True)
     new = path.with_suffix(".new")
     new.unlink(missing_ok=True)
@@ -106,7 +107,7 @@ def build_index(path: Path = DB) -> Counter:
         "create virtual table rows using fts5(sid unindexed, kind unindexed, place unindexed, "
         "ts unindexed, role unindexed, body, tokenize='unicode61 remove_diacritics 2')"
     )
-    n: Counter = Counter()
+    n: Counter[str] = Counter()
     for src in (claude_rows(), pi_rows()):
         batch = []
         for r in src:
@@ -146,7 +147,7 @@ def make_query(db: sqlite3.Connection, text: str, terms: int = 40) -> str:
 def rank(
     db: sqlite3.Connection,
     text: str,
-    exclude: set[str] = frozenset(),
+    exclude: Collection[str] = frozenset(),
     limit: int = 20,
     before: str = "9999",
     best: int = 1,
