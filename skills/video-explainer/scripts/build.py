@@ -38,8 +38,17 @@ import wave
 sys.dont_write_bytecode = (
     True  # no __pycache__ next to the scripts or in the delivery folder
 )
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import style  # noqa: E402
+
+
+def load(script, name="video_script"):
+    spec = importlib.util.spec_from_file_location(name, script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HERE = pathlib.Path(__file__).resolve().parent
+style = load(HERE / "style.py", "style")
 
 RATE_HZ = 24000
 FPS = 30
@@ -53,7 +62,6 @@ EN_RATE, ZH_RATE = 0.0576, 0.233
 ONE, TWO, BG = "0D74CE", "CC4E00", "FDFDFC"
 HOME = pathlib.Path.home() / ".local/share/video-explainer"
 FONTS = HOME / "fonts"
-HERE = pathlib.Path(__file__).resolve().parent
 SKILLS = HERE.parents[1]
 ZH_PY = HOME / "zh-venv/bin/python"
 
@@ -279,8 +287,36 @@ def retune(pcm, tempo=1.0, pitch=1.0):
     ).stdout
 
 
-def synth_en(texts, cache, voice, pace, tempo=1.0):
+def _get_en_tts(voice, pace):
     global _tts
+    if _tts is None:
+        import ptts
+
+        _tts = ptts.TTS(
+            "hf://gradium/phonon-31m-en",
+            lang="en",
+            voice=voice,
+            conditions={"duration_delta": str(pace)},
+        )
+    return _tts
+
+
+def _synth_en_sentence(text, voice, pace, tempo):
+    tts = _get_en_tts(voice, pace)
+    best, best_bad = None, 1e9
+    for attempt in range(4):
+        pcm, gap = clean_pcm(tts.synth(text, seed=4242424242424242 + attempt))
+        bad = badness(text, pcm, gap, False)
+        if bad < best_bad:
+            best, best_bad = pcm, bad
+        if bad == 0:
+            break
+    if best_bad > 0:
+        FLAGGED.append(text)
+    return retune(best, tempo)
+
+
+def synth_en(texts, cache, voice, pace, tempo=1.0):
     out = {}
     for text in texts:
         h = hashlib.sha1(
@@ -288,28 +324,23 @@ def synth_en(texts, cache, voice, pace, tempo=1.0):
         ).hexdigest()[:20]
         f = cache / f"{h}.pcm"
         if not f.exists():
-            if _tts is None:
-                import ptts
-
-                _tts = ptts.TTS(
-                    "hf://gradium/phonon-31m-en",
-                    lang="en",
-                    voice=voice,
-                    conditions={"duration_delta": str(pace)},
-                )
-            best, best_bad = None, 1e9
-            for attempt in range(4):
-                pcm, gap = clean_pcm(_tts.synth(text, seed=4242424242424242 + attempt))
-                bad = badness(text, pcm, gap, False)
-                if bad < best_bad:
-                    best, best_bad = pcm, bad
-                if bad == 0:
-                    break
-            if best_bad > 0:
-                FLAGGED.append(text)
-            f.write_bytes(retune(best, tempo))
+            f.write_bytes(_synth_en_sentence(text, voice, pace, tempo))
         out[text] = f.read_bytes()
     return out
+
+
+def _score_qwen_round(jobs, is_zh, best):
+    again = []
+    for job in jobs:
+        raw = array.array("f")
+        raw.frombytes(pathlib.Path(job["out"]).read_bytes())
+        pcm, gap = clean_pcm(raw)
+        bad = badness(job["text"], pcm, gap, is_zh)
+        if job["text"] not in best or bad < best[job["text"]][1]:
+            best[job["text"]] = (pcm, bad)
+        if bad > 0:
+            again.append(job["text"])
+    return again
 
 
 def synth_qwen(texts, cache, speaker, language="Chinese", tempo=1.0, pitch=1.0):
@@ -354,17 +385,7 @@ def synth_qwen(texts, cache, speaker, language="Chinese", tempo=1.0, pitch=1.0):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        again = []
-        for j in jobs:
-            raw = array.array("f")
-            raw.frombytes(pathlib.Path(j["out"]).read_bytes())
-            pcm, gap = clean_pcm(raw)
-            bad = badness(j["text"], pcm, gap, language == "Chinese")
-            if j["text"] not in best or bad < best[j["text"]][1]:
-                best[j["text"]] = (pcm, bad)
-            if bad > 0:
-                again.append(j["text"])
-        todo = again
+        todo = _score_qwen_round(jobs, language == "Chinese", best)
     for t, (pcm, bad) in best.items():
         if bad > 0:
             FLAGGED.append(t)
@@ -510,13 +531,6 @@ def pngs(work, pdf, prefix):
     return sorted(work.glob(f"{prefix}-*.png"))
 
 
-def load(script):
-    spec = importlib.util.spec_from_file_location("video_script", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def meta(f):
     return f[3] if len(f) > 3 else {}
 
@@ -546,30 +560,29 @@ def check_spine(mod):
     return labels
 
 
-def check_plan(mod):
-    probs = getattr(mod, "PROBLEMS", None)
-    if not probs:
-        print("NO PROBLEMS defined: target-problem check skipped")
-    else:
-        n = len(mod.FRAMES)
-        for i, f in enumerate(mod.FRAMES):
-            serves = meta(f).get("serves", [])
-            if any(not 1 <= s <= len(probs) for s in serves):
-                sys.exit(
-                    f"frame {i} ({f[0]}): serves {serves}, but there are {len(probs)} problems"
-                )
-            if 0 < i < n - 1 and not serves:
-                sys.exit(
-                    f"frame {i} ({f[0]}) serves no target problem: cut it or name the problem"
-                )
-        hit = {s for f in mod.FRAMES for s in meta(f).get("serves", [])}
-        if len(hit) < len(probs):
+def _check_serves(frames, probs):
+    n = len(frames)
+    for i, f in enumerate(frames):
+        serves = meta(f).get("serves", [])
+        if any(not 1 <= s <= len(probs) for s in serves):
             sys.exit(
-                f"no frame serves problem(s) {sorted(set(range(1, len(probs) + 1)) - hit)}"
+                f"frame {i} ({f[0]}): serves {serves}, but there are {len(probs)} problems"
             )
-    kps = [meta(f).get("kp") for f in mod.FRAMES]
+        if 0 < i < n - 1 and not serves:
+            sys.exit(
+                f"frame {i} ({f[0]}) serves no target problem: cut it or name the problem"
+            )
+    hit = {s for f in frames for s in meta(f).get("serves", [])}
+    if len(hit) < len(probs):
+        sys.exit(
+            f"no frame serves problem(s) {sorted(set(range(1, len(probs) + 1)) - hit)}"
+        )
+
+
+def _check_kps(frames):
     seen, prev = set(), None
-    for k in kps:
+    for f in frames:
+        k = meta(f).get("kp")
         if k is not None and k != prev and k in seen:
             sys.exit(f"knowledge point {k} is split: its frames must be consecutive")
         if k is not None:
@@ -579,7 +592,7 @@ def check_plan(mod):
     for k in seen:
         practice = [
             c
-            for f in mod.FRAMES
+            for f in frames
             if meta(f).get("kp") == k
             for c in f[2]
             if any(PAUSE.search(x or "") for x in (c if isinstance(c, tuple) else (c,)))
@@ -590,6 +603,15 @@ def check_plan(mod):
             )
 
 
+def check_plan(mod):
+    probs = getattr(mod, "PROBLEMS", None)
+    if not probs:
+        print("NO PROBLEMS defined: target-problem check skipped")
+    else:
+        _check_serves(mod.FRAMES, probs)
+    _check_kps(mod.FRAMES)
+
+
 CITE = re.compile(
     r"(?:slides?|pages?|pp?\.)\s*(\d+(?:\s*(?:,|and|to|--?|–)\s*\d+)*)", re.I
 )
@@ -597,6 +619,22 @@ CITE = re.compile(
 
 def _strip_thousands(s):
     return re.sub(r"(?<=\d),(?=\d{3})", "", s)
+
+
+def _cited_pages(body):
+    cited = []
+    for m in CITE.finditer(body):
+        parts = re.findall(r"\d+|to|-+|–", m.group(1))
+        for j, x in enumerate(parts):
+            if not x.isdigit():
+                continue
+            lo = (
+                int(parts[j - 2]) + 1
+                if j > 1 and not parts[j - 1].isdigit()
+                else int(x)
+            )
+            cited += range(lo, int(x) + 1)
+    return cited
 
 
 def check_sources(mod):
@@ -621,17 +659,7 @@ def check_sources(mod):
     )
     pages, bad = [_strip_thousands(t) for t in text.split("\f")], []
     for i, f in enumerate(mod.FRAMES):
-        cited = []
-        for m in CITE.finditer(f[1]):
-            parts = re.findall(r"\d+|to|-+|–", m.group(1))
-            for j, x in enumerate(parts):
-                if x.isdigit():
-                    lo = (
-                        int(parts[j - 2]) + 1
-                        if j > 1 and not parts[j - 1].isdigit()
-                        else int(x)
-                    )
-                    cited += range(lo, int(x) + 1)
+        cited = _cited_pages(f[1])
         if any(not 1 <= n <= len(pages) for n in cited):
             sys.exit(
                 f"frame {i} ({f[0]}): cites {cited}, but {p.name} has {len(pages)} pages"
@@ -712,6 +740,17 @@ def sheets(work, finals):
         )
 
 
+def _has_stray_colour(raw, hues):
+    stray = 0
+    for j in range(0, len(raw), 3):
+        r, gr, b = raw[j], raw[j + 1], raw[j + 2]
+        if max(r, gr, b) - min(r, gr, b) < 64:
+            continue
+        h = colorsys.rgb_to_hsv(r / 255, gr / 255, b / 255)[0]
+        stray += all(min(abs(h - x), 1 - abs(h - x)) >= 0.05 for x in hues)
+    return stray > 20
+
+
 def check_pages(work, where, finals):
     """Layout and colour, on the rendered pages: nothing below SAFE_Y, and no hue but the two tokens."""
     for p in work.glob("chk-*.ppm"):
@@ -731,13 +770,7 @@ def check_pages(work, where, finals):
         n, k, title = where[g]
         if min(raw[SAFE_Y // 4 * 480 * 3 :]) < 224:
             low.setdefault(f"frame {n} ({title})", []).append(str(k + 1))
-        stray = 0
-        for j in range(0, len(raw) if g in finals else 0, 3):
-            r, gr, b = raw[j], raw[j + 1], raw[j + 2]
-            if max(r, gr, b) - min(r, gr, b) >= 64:
-                h = colorsys.rgb_to_hsv(r / 255, gr / 255, b / 255)[0]
-                stray += all(min(abs(h - x), 1 - abs(h - x)) >= 0.05 for x in hues)
-        if stray > 20:
+        if g in finals and _has_stray_colour(raw, hues):
             bad.append(
                 f"frame {n} ({title}): a colour off the two-hue palette: use \\one, \\two, ink or gray"
             )
