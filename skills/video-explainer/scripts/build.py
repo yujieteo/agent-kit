@@ -783,27 +783,45 @@ def check_pages(work, where, finals):
         sys.exit("\n".join(bad) + f"\nlook at sheet*.png in {work}")
 
 
-def main():
-    flags = {a for a in sys.argv[1:] if a in ("--check", "--audio-only")}
-    args = [a for a in sys.argv[1:] if a not in flags]
+ASS_HEADER = [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    "PlayResX: 1920",
+    "PlayResY: 1080",
+    "WrapStyle: 2",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+    "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+    "Alignment, MarginL, MarginR, MarginV, Encoding",
+    "Style: Sub,Inter Variable,44,&H001C2021,&H001C2021,&H00FCFDFD,&H00FCFDFD,"
+    "0,0,0,0,100,100,0,0,1,0,0,2,110,110,30,1",
+    "Style: Zh,Hiragino Sans GB,40,&H001C2021,&H001C2021,&H00FCFDFD,&H00FCFDFD,"
+    "0,0,0,0,100,100,0,0,1,0,0,2,110,110,88,1",
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+]
+
+
+def _parse_args(argv):
+    flags = {a for a in argv if a in ("--check", "--audio-only")}
+    args = [a for a in argv if a not in flags]
     check_only, audio_only = "--check" in flags, "--audio-only" in flags
-    script, out, work = args[0:3]
+    script, out_arg, work_arg = args[0:3]
     voice = args[3] if len(args) > 3 else "Easton"
     rate = float(args[4]) if len(args) > 4 else 0.2
-    work = pathlib.Path(work).resolve()
-    out = pathlib.Path(out).resolve()
-    cache = work / "tts"
-    cache.mkdir(parents=True, exist_ok=True)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    work = pathlib.Path(work_arg).resolve()
+    out = pathlib.Path(out_arg).resolve()
+    return check_only, audio_only, script, out, work, voice, rate
 
-    mod = load(script)
-    PRON.update(getattr(mod, "PRON", {}))
+
+def _voice_config(mod):
     order = getattr(mod, "VOICE", "en").split(
         "+"
     )  # "en", "zh", "zh+en" or "en+zh": passes per chunk
     if any(v not in ("en", "zh") for v in order):
         sys.exit(f"VOICE must be en, zh, zh+en or en+zh, not {mod.VOICE}")
-    zh_voice = "zh" in order
     dual = len(order) == 2
     # In two-language mode the English pass is for pronunciation: slower, with longer gaps (EN_TEMPO, EN_GAP).
     en_tempo = getattr(mod, "EN_TEMPO", 0.75 if dual else 1.0)
@@ -811,20 +829,13 @@ def main():
     en_qwen = getattr(
         mod, "EN_SPEAKER", None
     )  # a Qwen3 English speaker ("Aiden") instead of Phonon
-    check_plan(mod)
-    global SPINE
-    SPINE = check_spine(mod)
-    check_sources(mod)
+    return order, en_tempo, en_gap, en_qwen
 
-    deck, hand, chunks, motions, fstart, where = (
-        [preamble()],
-        [preamble(",handout")],
-        [],
-        [],
-        [],
-        [],
-    )
-    for n, f in enumerate(mod.FRAMES):
+
+def _collect_frames(frames, zh_voice, voice_name):
+    deck, hand = [preamble()], [preamble(",handout")]
+    chunks, motions, fstart, where = [], [], [], []
+    for n, f in enumerate(frames):
         title, body, cs = f[:3]
         want = body.count(r"\pause") + 1
         if want != len(cs):
@@ -843,9 +854,11 @@ def main():
     deck.append(r"\end{document}")
     hand.append(r"\end{document}")
     if zh_voice and any(zh is None for _, zh in chunks):
-        sys.exit(f"VOICE = '{mod.VOICE}' needs a Chinese text in every chunk")
+        sys.exit(f"VOICE = '{voice_name}' needs a Chinese text in every chunk")
+    return deck, hand, chunks, motions, fstart, where
 
-    # Split every chunk into aligned sentence pairs before any speech is made.
+
+def _build_plan(chunks):
     plan, en_all, zh_all = [], [], []
     for i, (en, zh) in enumerate(chunks):
         extra = max(
@@ -872,7 +885,10 @@ def main():
         if stray:
             sys.exit(f"chunk {i}: unsafe subtitle glyphs {stray}: {en}")
         plan.append((extra, en_s, en_t, zh_s, zh_t))
+    return plan, en_all, zh_all
 
+
+def _check_style_and_budget(mod, work, plan, en_all, zh_all, order, en_tempo, en_gap):
     line, details, errors = style.report(en_all, zh_all, getattr(mod, "TERMS", []))
     (work / "style.txt").write_text(
         "\n".join(errors + details) + "\n", encoding="utf-8"
@@ -881,7 +897,7 @@ def main():
     if errors:
         sys.exit("\n".join(errors))
 
-    # Length: set the budget first, and stop before an hour of speech is made for a video that is too long.
+    # Stop before synthesizing speech if the script has no budget or runs over MINUTES.
     budget, sec = getattr(mod, "MINUTES", None), forecast(plan, order, en_tempo, en_gap)
     if not budget:
         sys.exit(
@@ -896,6 +912,8 @@ def main():
             f"{(sec / 60 - budget) / (sec / 60) * 100:.0f}% of the narration, or raise the budget on purpose"
         )
 
+
+def _render_slides(work, deck, hand, chunks, fstart, where):
     log = latex(work, "steps", "".join(deck))  # one page per reveal: the video frames
     bad = re.findall(r"Overfull \\[vh]box \(([\d.]+)pt too \w+\)", log)
     if bad:
@@ -909,10 +927,12 @@ def main():
     finals = [g - 1 for g in fstart[1:] + [len(chunks)]]
     sheets(work, [pages[g] for g in finals])
     check_pages(work, where, set(finals))
+    return pages
 
-    # Motion: render the frame once per video frame, with \tval eased from 0 to 1.
+
+def _render_motions(work, motions):
     mframes = {}
-    for n, g, k, sec, ease, title, body in [] if audio_only else motions:
+    for n, g, k, sec, ease, title, body in motions:
         steps = max(2, round(sec * FPS))
         f = bezier(*EASE[ease])
         doc = [preamble()] + [
@@ -924,13 +944,10 @@ def main():
         mframes[g] = pngs(work, f"{name}.pdf", name)
         if len(mframes[g]) != steps:
             sys.exit(f"frame {n}: motion made {len(mframes[g])} pages, not {steps}")
+    return mframes
 
-    if check_only:
-        print(
-            f"check passed: no speech made. View sheet*.png and one frame per motion in {work}"
-        )
-        return
 
+def _synthesize_speech(mod, plan, order, cache, voice, rate, en_tempo, en_qwen):
     pcm_of = {}
     if "zh" in order:
         zh_say = [spoken(s, zt) for _, _, _, zs, zt in plan for s in zs]
@@ -950,7 +967,43 @@ def main():
             if en_qwen
             else synth_en(en_say, cache, voice, rate, en_tempo)
         )
+    return pcm_of
 
+
+def _append_timed_cues(cues, texts, start_t, dur):
+    total = sum(len(text) for text in texts)
+    cur = start_t
+    for text in texts:
+        d = dur * len(text) / total
+        cues.append((cur, cur + d, text))
+        cur += d
+
+
+def _append_pass(lang, chunk_plan, pcm_of, en_gap, audio, track, cues, zcues, t):
+    en_s, en_t, zh_s, zh_t = chunk_plan
+    gap_s = en_gap if lang == "en" else SENT_GAP
+    for j, s in enumerate(en_s):
+        text = spoken(zh_s[j], zh_t) if lang == "zh" else spoken(s, en_t)
+        pcm = pcm_of[lang][text]
+        dur = len(pcm) / 2 / RATE_HZ
+        # Both subtitle lines show the same sentence pair, timed to whichever voice speaks it.
+        _append_timed_cues(
+            cues, [render(p, en_t, 0) for p in cue_split(s, en_t)], t, dur
+        )
+        if zh_s:
+            _append_timed_cues(
+                zcues, zh_split(render(zh_s[j], zh_t, 0).strip()), t, dur
+            )
+        audio += pcm
+        track[lang] += pcm + silence(0.3)
+        t += dur
+        if j < len(en_s) - 1:
+            audio += silence(gap_s)
+            t += gap_s
+    return t
+
+
+def _assemble_timeline(plan, order, pcm_of, en_gap):
     audio = bytearray(silence(LEAD))
     track = {
         v: bytearray() for v in order
@@ -962,36 +1015,14 @@ def main():
         start = t if i else 0.0
         starts.append(start)
         word_total += sum(len(spoken(s, en_t).split()) for s in en_s)
+        chunk_plan = (en_s, en_t, zh_s, zh_t)
         for n_pass, lang in enumerate(order):
             if n_pass:
                 audio += silence(LANG_GAP)
                 t += LANG_GAP
-            gap_s = en_gap if lang == "en" else SENT_GAP
-            for j, s in enumerate(en_s):
-                text = spoken(zh_s[j], zh_t) if lang == "zh" else spoken(s, en_t)
-                pcm = pcm_of[lang][text]
-                dur = len(pcm) / 2 / RATE_HZ
-                # Both subtitle lines show the same sentence pair, timed to whichever voice speaks it.
-                pieces = cue_split(s, en_t)
-                total = sum(len(render(p, en_t, 0)) for p in pieces)
-                cur = t
-                for p in pieces:
-                    d = dur * len(render(p, en_t, 0)) / total
-                    cues.append((cur, cur + d, render(p, en_t, 0)))
-                    cur += d
-                if zh_s:
-                    zp = zh_split(render(zh_s[j], zh_t, 0).strip())
-                    cur, zt = t, sum(len(p) for p in zp)
-                    for p in zp:
-                        d = dur * len(p) / zt
-                        zcues.append((cur, cur + d, p))
-                        cur += d
-                audio += pcm
-                track[lang] += pcm + silence(0.3)
-                t += dur
-                if j < len(en_s) - 1:
-                    audio += silence(gap_s)
-                    t += gap_s
+            t = _append_pass(
+                lang, chunk_plan, pcm_of, en_gap, audio, track, cues, zcues, t
+            )
         gap = CHUNK_GAP + extra
         audio += silence(gap)
         t += gap
@@ -999,7 +1030,10 @@ def main():
     audio += silence(TAIL)
     durs[-1] += TAIL
     t += TAIL
+    return audio, track, cues, zcues, durs, starts, word_total, t
 
+
+def _write_wavs(work, order, audio, track):
     for name, data in [("audio", audio)] + [(f"audio_{v}", track[v]) for v in order]:
         with wave.open(str(work / f"{name}.wav"), "wb") as w:
             w.setnchannels(1)
@@ -1008,42 +1042,29 @@ def main():
             w.writeframes(bytes(data))
     (work / "voice.json").write_text(json.dumps(order))
 
-    windows = []
-    with open(work / "pages.txt", "w") as f:
-        for g, (p, d) in enumerate(zip(pages, durs)):
-            mf = mframes.get(g, [])
-            if mf:
-                if d < len(mf) / FPS + 0.5:
-                    sys.exit(
-                        f"chunk {g}: motion of {len(mf) / FPS:.1f}s is longer than its narration"
-                    )
-                windows.append((starts[g], starts[g] + len(mf) / FPS))
-                for q in mf:
-                    f.write(f"file '{q.name}'\nduration {1 / FPS:.5f}\n")
-                d -= len(mf) / FPS
-            f.write(f"file '{p.name}'\nduration {d:.4f}\n")
-        f.write(f"file '{pages[-1].name}'\n")
+
+def _write_pages_manifest(work, pages, durs, starts, mframes):
+    windows, lines = [], []
+    for g, (p, d) in enumerate(zip(pages, durs)):
+        mf = mframes.get(g, [])
+        if not mf:
+            lines.append(f"file '{p.name}'\nduration {d:.4f}\n")
+            continue
+        motion_dur = len(mf) / FPS
+        if d < motion_dur + 0.5:
+            sys.exit(
+                f"chunk {g}: motion of {motion_dur:.1f}s is longer than its narration"
+            )
+        windows.append((starts[g], starts[g] + motion_dur))
+        lines += [f"file '{q.name}'\nduration {1 / FPS:.5f}\n" for q in mf]
+        lines.append(f"file '{p.name}'\nduration {d - motion_dur:.4f}\n")
+    lines.append(f"file '{pages[-1].name}'\n")
+    (work / "pages.txt").write_text("".join(lines))
     (work / "motion.json").write_text(json.dumps(windows))
 
-    ass = [
-        "[Script Info]",
-        "ScriptType: v4.00+",
-        "PlayResX: 1920",
-        "PlayResY: 1080",
-        "WrapStyle: 2",
-        "",
-        "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
-        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
-        "Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Sub,Inter Variable,44,&H001C2021,&H001C2021,&H00FCFDFD,&H00FCFDFD,"
-        "0,0,0,0,100,100,0,0,1,0,0,2,110,110,30,1",
-        "Style: Zh,Hiragino Sans GB,40,&H001C2021,&H001C2021,&H00FCFDFD,&H00FCFDFD,"
-        "0,0,0,0,100,100,0,0,1,0,0,2,110,110,88,1",
-        "",
-        "[Events]",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-    ]
+
+def _write_subtitles(work, cues, zcues):
+    ass = list(ASS_HEADER)
     for a, b, text in cues:
         for k, v in SUB_SAFE.items():
             text = text.replace(k, v)
@@ -1052,14 +1073,9 @@ def main():
     for a, b, text in zcues:
         ass.append(f"Dialogue: 0,{ts(a)},{ts(b)},Zh,,0,0,0,,{text}")
     (work / "subs.ass").write_text("\n".join(ass) + "\n", encoding="utf-8")
-    if audio_only:
-        print(
-            f"audio only: audio.wav and subs.ass in {work}; seconds={t:.1f} (2x: {t / 120:.1f} min)"
-        )
-        if FLAGGED:
-            print("speech length outliers after retries:", FLAGGED)
-        return
 
+
+def _write_chapters(work, mod, starts, fstart, total_sec):
     # Chapters: one per knowledge point, so a viewer can skip a part they already know.
     marks = [(0.0, "Start")]
     kps, prev = getattr(mod, "KPS", {}), None
@@ -1072,7 +1088,7 @@ def main():
         prev = k
     chap = [";FFMETADATA1", f"title={getattr(mod, 'TITLE', 'Video')}"]
     for j, (a, name) in enumerate(marks):
-        b = marks[j + 1][0] if j + 1 < len(marks) else t
+        b = marks[j + 1][0] if j + 1 < len(marks) else total_sec
         chap += [
             "[CHAPTER]",
             "TIMEBASE=1/1000",
@@ -1082,6 +1098,8 @@ def main():
         ]
     (work / "chapters.txt").write_text("\n".join(chap) + "\n", encoding="utf-8")
 
+
+def _render_video(work, out, total_sec):
     subprocess.run(
         [
             "ffmpeg",
@@ -1128,13 +1146,15 @@ def main():
             "-movflags",
             "+faststart",
             "-t",
-            f"{t:.3f}",
+            f"{total_sec:.3f}",
             str(out),
         ],
         cwd=work,
         check=True,
     )
 
+
+def _write_learner_and_drill(work, mod):
     # The learner test: problems.md is the cold pre-test; verify.py builds the packet from the video itself.
     probs = getattr(mod, "PROBLEMS", None) or []
     (work / "problems.md").write_text(
@@ -1151,34 +1171,84 @@ def main():
     title = getattr(mod, "TITLE", "Video")
     qs = getattr(mod, "QUESTIONS", {})
     drill = getattr(mod, "DRILL", None) or [q for k in sorted(qs) for q in qs[k]]
-    if drill:
-        bank = work / "drill"
-        bank.mkdir(exist_ok=True)
-        (bank / "q0.json").write_text(
-            json.dumps(drill, ensure_ascii=False, indent=0), encoding="utf-8"
+    if not drill:
+        return
+    bank = work / "drill"
+    bank.mkdir(exist_ok=True)
+    (bank / "q0.json").write_text(
+        json.dumps(drill, ensure_ascii=False, indent=0), encoding="utf-8"
+    )
+    cfg = {
+        "title": title,
+        "h1": title,
+        "slug": "drill",
+        "parts": [[0, "Video"]],
+        "footer": "Retrieval questions from the video. A miss returns four questions later.",
+    }
+    (bank / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(SKILLS / "mastery-drill/scripts/build.py"),
+            str(bank / "config.json"),
+            "--bank",
+            str(bank),
+            "--out",
+            str(work),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
+def main():
+    check_only, audio_only, script, out, work, voice, rate = _parse_args(sys.argv[1:])
+    cache = work / "tts"
+    cache.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    mod = load(script)
+    PRON.update(getattr(mod, "PRON", {}))
+    order, en_tempo, en_gap, en_qwen = _voice_config(mod)
+    check_plan(mod)
+    global SPINE
+    SPINE = check_spine(mod)
+    check_sources(mod)
+
+    deck, hand, chunks, motions, fstart, where = _collect_frames(
+        mod.FRAMES, "zh" in order, getattr(mod, "VOICE", "en")
+    )
+    plan, en_all, zh_all = _build_plan(chunks)
+    _check_style_and_budget(mod, work, plan, en_all, zh_all, order, en_tempo, en_gap)
+    pages = _render_slides(work, deck, hand, chunks, fstart, where)
+    mframes = {} if audio_only else _render_motions(work, motions)
+
+    if check_only:
+        print(
+            f"check passed: no speech made. View sheet*.png and one frame per motion in {work}"
         )
-        cfg = {
-            "title": title,
-            "h1": title,
-            "slug": "drill",
-            "parts": [[0, "Video"]],
-            "footer": "Retrieval questions from the video. A miss returns four questions later.",
-        }
-        (bank / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                str(SKILLS / "mastery-drill/scripts/build.py"),
-                str(bank / "config.json"),
-                "--bank",
-                str(bank),
-                "--out",
-                str(work),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
+        return
+
+    pcm_of = _synthesize_speech(mod, plan, order, cache, voice, rate, en_tempo, en_qwen)
+    audio, track, cues, zcues, durs, starts, word_total, total_sec = _assemble_timeline(
+        plan, order, pcm_of, en_gap
+    )
+    _write_wavs(work, order, audio, track)
+    _write_pages_manifest(work, pages, durs, starts, mframes)
+    _write_subtitles(work, cues, zcues)
+
+    if audio_only:
+        print(
+            f"audio only: audio.wav and subs.ass in {work}; seconds={total_sec:.1f} (2x: {total_sec / 120:.1f} min)"
         )
+        if FLAGGED:
+            print("speech length outliers after retries:", FLAGGED)
+        return
+
+    _write_chapters(work, mod, starts, fstart, total_sec)
+    _render_video(work, out, total_sec)
+    _write_learner_and_drill(work, mod)
 
     if FLAGGED:
         print("speech length outliers after retries:", FLAGGED)
@@ -1186,7 +1256,7 @@ def main():
     shortest = min(b - a for a, b, _ in cues)
     print(
         f"pages={len(pages)} cues={len(cues)} zh_cues={len(zcues)} motions={len(motions)} words={word_total} "
-        f"seconds={t:.1f} (2x: {t / 120:.1f} min) longest_cue_chars={longest} shortest_cue={shortest:.2f}s"
+        f"seconds={total_sec:.1f} (2x: {total_sec / 120:.1f} min) longest_cue_chars={longest} shortest_cue={shortest:.2f}s"
     )
 
 
