@@ -23,7 +23,9 @@ import sys
 import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 # teoyujie.org series colours (blue, orange, violet, grass). The last two are the same
@@ -417,7 +419,7 @@ def read_beats(path, G):
         src = f"{path.name}:{n}"
         if line.startswith("## "):
             b = Beat("head", line[3:].strip(), scope, "", src)
-            compose(b, G, say_memo, prev)
+            compose(b, ComposeContext(G, say_memo, prev))
             section = b.section = re.sub(
                 r"\s+", " ", re.sub(r"\$[^$]*\$", "\u2026", b.raw)
             )
@@ -439,19 +441,18 @@ def read_beats(path, G):
             continue
         if line.startswith("~ "):
             b = Beat("narr", line[2:].strip(), scope, section, src)
-            compose(b, G, say_memo, prev, None, mem, ctx)
+            compose(b, ComposeContext(G, say_memo, prev, None, mem, ctx))
             prev = b.colour
             _record_beat(b, fig, mem, beats)
             continue
         quote = line.startswith("> ")
         line = line[2:].strip() if quote else line
         helped = set()  # a word inside a definition gets its meaning once per sentence
-        for n_part, part in enumerate(
-            auto_split(line, G, scope, section, say_memo, mem)
-        ):
+        split_ctx = ComposeContext(G, say_memo, prev, None, mem)
+        for n_part, part in enumerate(auto_split(line, scope, section, split_ctx)):
             b = Beat("prose", part, scope, section, src)
             b.cont, b.quote = n_part > 0, quote
-            compose(b, G, say_memo, prev, helped, mem, ctx)
+            compose(b, ComposeContext(G, say_memo, prev, helped, mem, ctx))
             prev = b.colour
             _record_beat(b, fig, mem, beats)
 
@@ -491,7 +492,7 @@ CUTS = [
 ]
 
 
-def auto_split(raw, G, scope, section, say_memo, mem=None):
+def auto_split(raw, scope, section, ctx):
     """A sentence with more than 4 terms is cut at a comma or a conjunction, as often as needed.
     Both parts keep the source's words. Marks such as [-k] go with every part."""
     found = [
@@ -504,7 +505,7 @@ def auto_split(raw, G, scope, section, say_memo, mem=None):
 
     def terms(text):
         t = Beat("prose", text + marks, scope, section, "")
-        compose(t, G, dict(say_memo), {}, None, mem)
+        compose(t, ComposeContext(ctx.glossary, dict(ctx.say_memo), {}, None, ctx.mem))
         return len(t.colour), len(spoken(t)[0].split())
 
     def over(nw):
@@ -516,7 +517,7 @@ def auto_split(raw, G, scope, section, say_memo, mem=None):
         if not over(nw):
             return [text]
         spans = [(m.start(), m.end()) for m in TOK.finditer(text)]
-        rx = G.words(scope)[0]
+        rx = ctx.glossary.words(scope)[0]
         spans += [
             (m.start(), m.end()) for m in (rx.finditer(text) if rx else [])
         ]  # never cut inside a term
@@ -556,13 +557,6 @@ def auto_split(raw, G, scope, section, say_memo, mem=None):
     return [part + marks for part in split(core, terms(core))]
 
 
-def _match_symbol(toks, i, syms):
-    for e in syms:
-        if toks[i : i + len(e.toks)] == e.toks:
-            return e
-    return None
-
-
 def colourise(tex, syms, excl, order):
     """Mark glossary symbols inside a formula. Returns the token list with (entry, tokens) groups."""
     found = [
@@ -575,7 +569,11 @@ def colourise(tex, syms, excl, order):
         # A letter inside \mathbb{R} or \mathcal{R}_{k-1} is not the symbol R:
         # only an entry starting at the font command itself may match there.
         infont = i >= 2 and toks[i - 1] == "{" and toks[i - 2] in FONT
-        matched = None if infont else _match_symbol(toks, i, syms)
+        matched = (
+            None
+            if infont
+            else next((e for e in syms if toks[i : i + len(e.toks)] == e.toks), None)
+        )
         if matched is None:
             out.append(toks[i])
             gaps.append((gap[i], None))
@@ -936,11 +934,123 @@ def tex_of(marked, colour, circled):
     return tex_join(parts, [g for g, _ in marked.gaps])
 
 
-def _scan_text(s, rx, table, excl, items, order):
+@dataclass(frozen=True)
+class ComposeContext:
+    glossary: Any
+    say_memo: dict[str, str]
+    prev: dict[str, int]
+    helped: set[str] | None = None
+    mem: Any = None
+    ctx: dict[tuple[int, str], str] | None = None
+
+
+@dataclass(frozen=True)
+class _ScanScope:
+    glossary: Any
+    rx: re.Pattern[str] | None
+    table: dict[str, Any]
+    syms: list[Any]
+    excl: set[str]
+    say_memo: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _FormulaRef:
+    tex: str
+    say: str | None
+    marked: Any
+    inside_meaning: bool = False
+
+
+@dataclass(frozen=True)
+class _GlossEnv:
+    rx: re.Pattern[str] | None
+    table: dict[str, Any]
+    glossary: Any
+    beat: Any
+    excl: set[str]
+    inline: set[str]
+    helped: set[str]
+    mem: Any
+    say_memo: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _GlossRequest:
+    entry: Any
+    text: str
+    root: str
+    layer: int = 1
+
+
+@dataclass(frozen=True)
+class DefExtra:
+    key: str
+    lead: str
+    trail: str
+    helpers: list[str]
+    head: str | None = None
+    sub: bool = False
+
+
+class Piece(NamedTuple):
+    kind: str
+    text: str
+    extra: DefExtra | str | None
+
+
+@dataclass
+class _ComposeState:
+    beat: Any
+    level: dict[str, str | None]
+    placed: set[str]
+    line_no: int
+    ctx: dict[tuple[int, str], str]
+    gloss_env: _GlossEnv
+    done: set[str] = field(default_factory=set)
+    circled: set[str] = field(default_factory=set)
+    where: list[Any] = field(default_factory=list)
+    segs: list[tuple[Any, ...]] = field(default_factory=list)
+    after: dict[int, list[Any]] = field(default_factory=dict)
+    ninline: int = 0
+
+    def words_for(self, e):
+        text = self.ctx.get((self.line_no, e.key))
+        if text is not None:
+            self.beat.used.append((e, self.level.get(e.key), text))
+            return text
+        if e.line:  # not a one-off term
+            self.beat.todo.append((e, self.level.get(e.key)))
+        return e.defn if self.level.get(e.key) == "full" else (e.short or e.defn)
+
+    def settle(self, text):
+        return _settle_def_math(
+            text, self.beat, self.gloss_env.glossary, self.gloss_env.say_memo
+        )
+
+    def gloss(self, e, text, root):
+        return _collect_gloss(_GlossRequest(e, text, root), self.gloss_env)
+
+    def put_def(self, e, text=None):
+        text = self.settle(text or self.words_for(e))
+        if text.startswith("&"):  # own words that carry their own connective
+            lead, text = ", ", text[1:].strip()
+        else:
+            lead = (
+                ", which means "
+                if e.kind == "adj"
+                else LEADS[self.ninline % len(LEADS)]
+            )
+            self.ninline += 1
+        self.segs.append(("def", e.key, lead, text, self.gloss(e, text, e.key)))
+        self.done.add(e.key)
+
+
+def _scan_text(s, scan, items, order):
     p = 0
-    for m in rx.finditer(s) if rx else []:
-        e = table[m.group(0).lower()]
-        if e.key in excl:
+    for m in scan.rx.finditer(s) if scan.rx else []:
+        e = scan.table[m.group(0).lower()]
+        if e.key in scan.excl:
             continue
         if m.start() > p:
             items.append(["text", s[p : m.start()]])
@@ -951,40 +1061,41 @@ def _scan_text(s, rx, table, excl, items, order):
         items.append(["text", s[p:]])
 
 
-def _resolve_formula_say(tex, say, marked, b, G, say_memo, inside_meaning=False):
-    memo_key = " ".join(textoks(tex))
-    if say is None:
-        say = say_memo.get(memo_key)
+def _resolve_formula_say(formula, b, G, say_memo):
+    memo_key = " ".join(textoks(formula.tex))
+    say = say_memo.get(memo_key) if formula.say is None else formula.say
     if say is not None:
-        if not inside_meaning:
+        if not formula.inside_meaning:
             say_memo[memo_key] = say
         return say
-    whole = G.find(tex, b.scope)
-    say = whole.say if whole and whole.kind == "sym" else auto_say(marked)
+    whole = G.find(formula.tex, b.scope)
+    say = whole.say if whole and whole.kind == "sym" else auto_say(formula.marked)
     if say is not None:
         return say
-    where = " inside a meaning" if inside_meaning else ""
-    b.problems.append(f"formula ${tex}${where} has no [[spoken form]]")
-    b.unsaid.append(tex)
+    where = " inside a meaning" if formula.inside_meaning else ""
+    b.problems.append(f"formula ${formula.tex}${where} has no [[spoken form]]")
+    b.unsaid.append(formula.tex)
     return ""
 
 
-def _tokenize_beat(b, G, rx, table, syms, excl, say_memo):
+def _tokenize_beat(b, scan):
     items, pos, order = [], 0, {}
     for m in TOK.finditer(b.raw):
         if m.start() > pos:
-            _scan_text(b.raw[pos : m.start()], rx, table, excl, items, order)
+            _scan_text(b.raw[pos : m.start()], scan, items, order)
         pos = m.end()
         if m.group(1) is not None or m.group(3) is not None:
             disp = m.group(1) is not None
             tex = (m.group(1) if disp else m.group(3)).strip()
             say = m.group(2) if disp else m.group(4)
-            marked = colourise(tex, syms, excl, order)
-            say = _resolve_formula_say(tex, say, marked, b, G, say_memo)
+            marked = colourise(tex, scan.syms, scan.excl, order)
+            say = _resolve_formula_say(
+                _FormulaRef(tex, say, marked), b, scan.glossary, scan.say_memo
+            )
             items.append(["dmath" if disp else "imath", marked, say])
             continue
         if m.group(6) is not None:
-            e = G.find(m.group(6).strip(), b.scope)
+            e = scan.glossary.find(m.group(6).strip(), b.scope)
             if not e:
                 b.problems.append(
                     f"<{m.group(6)}> is not in the glossary for this scope"
@@ -1000,7 +1111,7 @@ def _tokenize_beat(b, G, rx, table, syms, excl, say_memo):
             order.setdefault(e.key, e)
             items.append(["term", e.key, e])
     if pos < len(b.raw):
-        _scan_text(b.raw[pos:], rx, table, excl, items, order)
+        _scan_text(b.raw[pos:], scan, items, order)
     return items, order
 
 
@@ -1027,7 +1138,10 @@ def _settle_def_math(text, b, G, say_memo):
         tex = m.group(1).strip()
         marked = colourise(tex, [], set(), {})
         say = _resolve_formula_say(
-            tex, m.group(2), marked, b, G, say_memo, inside_meaning=True
+            _FormulaRef(tex, m.group(2), marked, inside_meaning=True),
+            b,
+            G,
+            say_memo,
         )
         return f"${tex}$[[{say}]]"
 
@@ -1045,68 +1159,72 @@ def _singular_head(word, entry):
     return word
 
 
-def _collect_gloss(e, text, root, layer, env):
+def _collect_gloss(req, env):
     """`!depth N`: collect glossary words inside a definition for the follow-up pages."""
-    rx, table, G, b, excl, inline, helped, mem, say_memo = env
-    if not rx or layer >= G.depth:
+    if not env.rx or req.layer >= env.glossary.depth:
         return []
-    own, found = {f.lower() for f in e.forms}, []
-    for m in rx.finditer(def_plain(text)):
+    own, found = {f.lower() for f in req.entry.forms}, []
+    for m in env.rx.finditer(def_plain(req.text)):
         word = m.group(0)
-        h = table[word.lower()]
-        fam = G.family(h)
+        h = env.table[word.lower()]
+        fam = env.glossary.family(h)
         if (
             word.lower() in own
-            or fam in inline
-            or h.key in excl
+            or fam in env.inline
+            or h.key in env.excl
             or h.base
-            or fam == G.family(e)
+            or fam == env.glossary.family(req.entry)
         ):
             continue
-        st = mem.either(fam) if mem else "new"
-        if st == "known" or fam in helped:
+        st = env.mem.either(fam) if env.mem else "new"
+        if st == "known" or fam in env.helped:
             continue
-        helped.add(fam)
+        env.helped.add(fam)
         found.append(word)
-        b.told_side.append(fam)
+        env.beat.told_side.append(fam)
         head = _singular_head(word, h)
         item = [
-            root,
+            req.root,
             head,
             [],
-            layer,
-            _settle_def_math(h.short or h.defn, b, G, say_memo),
+            req.layer,
+            _settle_def_math(h.short or h.defn, env.beat, env.glossary, env.say_memo),
         ]
-        b.more.append(
+        env.beat.more.append(
             item
         )  # append before helpers so each word precedes the words it uses
         if st == "new":
-            item[2] = _collect_gloss(h, item[4], root, layer + 1, env)
+            item[2] = _collect_gloss(
+                _GlossRequest(h, item[4], req.root, req.layer + 1), env
+            )
     return found
 
 
-def _place_term_def(items, i, e, segs, after, put_def):
+def _place_term_def(items, i, e, state):
     nxt = items[i + 1] if i + 1 < len(items) else None
     nx2 = items[i + 2] if i + 2 < len(items) else None
     blank = nxt and nxt[0] == "text" and not nxt[1].strip()
     if e.kind == "adj" and blank and nx2 and nx2[0] == "term":
-        after.setdefault(i + 2, []).append(
+        state.after.setdefault(i + 2, []).append(
             e
         )  # adjective before another term: define after it
         return
     if e.kind != "adj" and blank and nx2 and nx2[0] == "imath":
-        after.setdefault(i + 2, []).append(e)  # "genus $g$": define after the symbol
+        state.after.setdefault(i + 2, []).append(
+            e
+        )  # "genus $g$": define after the symbol
         return
     if nxt and nxt[0] == "text":
         m = ADJ_STOP.search(nxt[1]) if e.kind == "adj" else NUM_AFTER.match(nxt[1])
         cut = (m.start() if e.kind == "adj" else m.end()) if m else 0
         if cut:
-            segs.append(("text", nxt[1][:cut]))
+            state.segs.append(("text", nxt[1][:cut]))
             nxt[1] = nxt[1][cut:]
-    put_def(e)
+    state.put_def(e)
 
 
-def _append_where_clause(where, b, segs, words_for, settle, gloss):
+def _append_where_clause(state):
+    b, segs = state.beat, state.segs
     tail = ""
     if segs and segs[-1][0] == "text":
         m = re.search(r"[.?!,;:]\s*$", segs[-1][1])
@@ -1115,51 +1233,53 @@ def _append_where_clause(where, b, segs, words_for, settle, gloss):
             segs[-1] = ("text", segs[-1][1][: m.start()])
     lead_in = "where " if segs and segs[-1][0] == "dmath" else ", where "
     segs.append(("text", lead_in))
-    for n, e in enumerate(where):
+    for n, e in enumerate(state.where):
         if n:
-            segs.append(("text", ", and " if n == len(where) - 1 else ", "))
+            segs.append(("text", ", and " if n == len(state.where) - 1 else ", "))
         segs.append(
             ("wsym", e.key, "\\DVsym{c%d}{%s}" % (b.colour[e.key], e.tex), e.say)
         )
         segs.append(("text", " is "))
-        text = settle(words_for(e))
-        segs.append(("def", e.key, "", text, gloss(e, text, e.key)))
+        text = state.settle(state.words_for(e))
+        segs.append(("def", e.key, "", text, state.gloss(e, text, e.key)))
     segs.append(
         ("text", tail or ("." if b.raw.rstrip().endswith(("$$", "]]")) else ""))
     )
 
 
-def _compose_item(items, i, b, state, put_def):
-    done, placed, level, circled, where, segs, after = state
+def _compose_item(items, i, state):
     it = items[i]
     kind = it[0]
     if kind == "text":
-        segs.append(("text", it[1]))
+        state.segs.append(("text", it[1]))
         return
     if kind == "place":
-        if it[2] or level.get(it[1].key):
-            put_def(it[1], it[2])
+        if it[2] or state.level.get(it[1].key):
+            state.put_def(it[1], it[2])
         return
     if kind in ("imath", "dmath"):
-        segs.append((kind, tex_of(it[1], b.colour, circled), it[2]))
+        state.segs.append(
+            (kind, tex_of(it[1], state.beat.colour, state.circled), it[2])
+        )
         for t in it[1]:
             if (
                 isinstance(t, tuple)
-                and t[0].key not in done
-                and t[0].key not in placed
-                and t[0] not in where
-                and level.get(t[0].key)
+                and t[0].key not in state.done
+                and t[0].key not in state.placed
+                and t[0] not in state.where
+                and state.level.get(t[0].key)
             ):
-                where.append(t[0])
+                state.where.append(t[0])
         return
     e = it[2]
-    segs.append(("term", it[1], e.key))
-    if e.key not in done and e.key not in placed and level.get(e.key):
-        _place_term_def(items, i, e, segs, after, put_def)
+    state.segs.append(("term", it[1], e.key))
+    if e.key not in state.done and e.key not in state.placed and state.level.get(e.key):
+        _place_term_def(items, i, e, state)
 
 
-def compose(b, G, say_memo, prev, helped=None, mem=None, ctx=None):
+def compose(b, ctx):
     """Turn one source line into segments: text, terms, formulas and the definitions put next to them."""
+    G = ctx.glossary
     rx, table, syms = G.words(b.scope)
     if b.kind == "head":
         m = re.search(r"(?<!\$)\s*\[\[([^\]]+)\]\]\s*$", b.raw)
@@ -1168,13 +1288,14 @@ def compose(b, G, say_memo, prev, helped=None, mem=None, ctx=None):
         rx, syms = None, []  # a heading shows its formulas but defines nothing
     excl = {m.group(5).strip() for m in TOK.finditer(b.raw) if m.group(5)}
     excl |= {e.key for k in list(excl) for e in [G.find(k, b.scope)] if e}
-    items, order = _tokenize_beat(b, G, rx, table, syms, excl, say_memo)
+    scan = _ScanScope(G, rx, table, syms, excl, ctx.say_memo)
+    items, order = _tokenize_beat(b, scan)
 
     # What the listener needs now: full definition (new), short reminder (fading/lost), or nothing (known).
     own_words = {it[1].key for it in items if it[0] == "place" and it[2]}
     level = {}
     for k, e in order.items():
-        st = mem.state(G.family(e)) if mem else "new"
+        st = ctx.mem.state(G.family(e)) if ctx.mem else "new"
         level[k] = (
             "full"
             if k in own_words or st == "new"
@@ -1190,51 +1311,22 @@ def compose(b, G, say_memo, prev, helped=None, mem=None, ctx=None):
     ]  # the sentence itself defines these
     b.todo, b.told_side, b.used = [], [], []
     line_no = int(b.src.rsplit(":", 1)[1]) if b.src.rsplit(":", 1)[-1].isdigit() else 0
-    b.colour = _assign_colours(shown, prev)
+    b.colour = _assign_colours(shown, ctx.prev)
 
     placed = {it[1].key for it in items if it[0] == "place"}
-    done, circled, where, segs, after, ninline = set(), set(), [], [], {}, [0]
-    helped = set() if helped is None else helped
+    helped = set() if ctx.helped is None else ctx.helped
     b.more = []
     inline = {G.family(order[k]) for k in shown}
-    gloss_env = (rx, table, G, b, excl, inline, helped, mem, say_memo)
-
-    def words_for(e):
-        text = (ctx or {}).get((line_no, e.key))
-        if text is not None:
-            b.used.append((e, level.get(e.key), text))
-            return text
-        if e.line:  # not a one-off term
-            b.todo.append((e, level.get(e.key)))
-        return e.defn if level.get(e.key) == "full" else (e.short or e.defn)
-
-    def settle(text):
-        return _settle_def_math(text, b, G, say_memo)
-
-    def gloss(e, text, root):
-        return _collect_gloss(e, text, root, 1, gloss_env)
-
-    def put_def(e, text=None):
-        text = settle(text or words_for(e))
-        if text.startswith("&"):  # own words that carry their own connective
-            lead, text = ", ", text[1:].strip()
-        else:
-            lead = (
-                ", which means " if e.kind == "adj" else LEADS[ninline[0] % len(LEADS)]
-            )
-            ninline[0] += 1
-        segs.append(("def", e.key, lead, text, gloss(e, text, e.key)))
-        done.add(e.key)
-
-    state = (done, placed, level, circled, where, segs, after)
+    gloss_env = _GlossEnv(rx, table, G, b, excl, inline, helped, ctx.mem, ctx.say_memo)
+    state = _ComposeState(b, level, placed, line_no, ctx.ctx or {}, gloss_env)
     for i in range(len(items)):
-        _compose_item(items, i, b, state, put_def)
-        for e in after.pop(i, []):
-            put_def(e)
+        _compose_item(items, i, state)
+        for e in state.after.pop(i, []):
+            state.put_def(e)
 
-    if where:
-        _append_where_clause(where, b, segs, words_for, settle, gloss)
-    b.segs = [s for s in segs if not (s[0] == "text" and s[1] == "")]
+    if state.where:
+        _append_where_clause(state)
+    b.segs = [s for s in state.segs if not (s[0] == "text" and s[1] == "")]
 
 
 def next_char(segs, i):
@@ -1256,21 +1348,20 @@ def _piece_of(segs, i):
     if kind == "def":
         nc = next_char(segs, i)
         trail = "," if s[2] and nc is not None and nc not in ".,;:?!)" else ""
-        extra = (s[1], s[2], trail, s[4]) + (
-            tuple(s[5:7]) if len(s) > 5 else (None, False)
-        )
-        return ("def", s[3], extra)
+        head = s[5] if len(s) > 5 else None
+        sub = s[6] if len(s) > 6 else False
+        return Piece("def", s[3], DefExtra(s[1], s[2], trail, s[4], head, sub))
     if kind == "term":
-        return ("term", s[1], s[2])
+        return Piece("term", s[1], s[2])
     if kind in ("imath", "dmath"):
-        return (kind, s[2], s[1])
+        return Piece(kind, s[2], s[1])
     if kind == "wsym":
-        return ("wsym", s[3], s[2])
-    return ("text", s[1], None)
+        return Piece("wsym", s[3], s[2])
+    return Piece("text", s[1], None)
 
 
 def pieces(b):
-    """(kind, shown-or-spoken text, extra) for each segment, with the commas around definitions settled."""
+    """Piece(kind, text, extra) for each segment, with the commas around definitions settled."""
     return [_piece_of(b.segs, i) for i in range(len(b.segs))]
 
 
@@ -1279,15 +1370,21 @@ def spoken(b):
     text, starts = "", []
     if b.head_say:
         return b.head_say, []
-    for kind, t, x in pieces(b):
-        if kind == "def":
-            text += x[1]
+    for piece in pieces(b):
+        if piece.kind == "def":
+            assert isinstance(piece.extra, DefExtra)
+            text += piece.extra.lead
             starts.append(len(text))
-            text += def_say(t) + x[2]
-        elif kind == "dmath":
-            text += " " + t + ("" if t.rstrip()[-1:] in ",.;:?!" else ",") + " "
+            text += def_say(piece.text) + piece.extra.trail
+        elif piece.kind == "dmath":
+            text += (
+                " "
+                + piece.text
+                + ("" if piece.text.rstrip()[-1:] in ",.;:?!" else ",")
+                + " "
+            )
         else:
-            text += t
+            text += piece.text
     text = re.sub(
         r"\s+([,.;:?]|!(?!-))", r"\1", re.sub(r"\s+", " ", text)
     ).strip()  # "!-descent" is a word, not punctuation
@@ -1562,11 +1659,10 @@ def _underline_helpers(chunk, rest):
 
 
 def _def_piece_html(b, t, x, progress, mathref):
-    key, lead, trail, helpers, head, sub = x
-    k1 = f'<span class="k">{esc(lead)}</span>' if lead else ""
-    k2 = f'<span class="k">{trail}</span>' if trail else ""
-    rest = sorted(set(helpers), key=len, reverse=True)
-    raw, body_, at = (t[len(head) :] if head else t), "", 0
+    k1 = f'<span class="k">{esc(x.lead)}</span>' if x.lead else ""
+    k2 = f'<span class="k">{x.trail}</span>' if x.trail else ""
+    rest = sorted(set(x.helpers), key=len, reverse=True)
+    raw, body_, at = (t[len(x.head) :] if x.head else t), "", 0
     for m in DMATH.finditer(raw):  # a formula takes the colour of its meaning
         uri, (w, h, d) = mathref(m.group(1).strip(), False, True)
         body_ += _underline_helpers(raw[at : m.start()], rest) + (
@@ -1575,9 +1671,9 @@ def _def_piece_html(b, t, x, progress, mathref):
         )
         at = m.end()
     body_ += _underline_helpers(raw[at:], rest)
-    if head:
-        body_ = f"<b>{esc(head)}</b>" + body_
-    return f'<span class="d{" sub" if sub else ""}" style="--c:var(--c{b.colour[key]});--p:{progress}">{k1}{body_}{k2}</span>'
+    if x.head:
+        body_ = f"<b>{esc(x.head)}</b>" + body_
+    return f'<span class="d{" sub" if x.sub else ""}" style="--c:var(--c{b.colour[x.key]});--p:{progress}">{k1}{body_}{k2}</span>'
 
 
 def _piece_html(b, kind, t, x, def_state, mathref):

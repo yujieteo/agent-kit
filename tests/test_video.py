@@ -145,7 +145,7 @@ class ComposeAndHtmlTest(unittest.TestCase):
         b = build.Beat(
             "prose", "A smooth curve of genus $g$ maps to $X$.", None, "1", "a.beats:1"
         )
-        build.compose(b, g, {}, {}, set(), build.Memory(g.memory))
+        build.compose(b, build.ComposeContext(g, {}, {}, set(), build.Memory(g.memory)))
         kinds = [s[0] for s in b.segs]
         self.assertIn("def", kinds)
         self.assertIn("wsym", kinds)
@@ -168,7 +168,9 @@ class ComposeAndHtmlTest(unittest.TestCase):
             "1",
             "a.beats:2",
         )
-        build.compose(b2, g, {}, {}, set(), build.Memory(g.memory))
+        build.compose(
+            b2, build.ComposeContext(g, {}, {}, set(), build.Memory(g.memory))
+        )
         text2, _ = build.spoken(b2)
         self.assertIn("orbifold, that is, a space with cone points", text2)
         self.assertIn(", counting the handles.", text2)
@@ -182,14 +184,14 @@ class ComposeAndHtmlTest(unittest.TestCase):
         head = build.Beat(
             "head", "1. On $x$ [[Section one on x]]", None, "", "a.beats:1"
         )
-        build.compose(head, g, {}, {})
+        build.compose(head, build.ComposeContext(g, {}, {}))
         self.assertEqual(head.head_say, "Section one on x")
         self.assertEqual(head.colour, {})
 
         mem = build.Memory(120.0)
         b = build.Beat("prose", "A curve has $y = 1$.", None, "1", "a.beats:2")
         b.quote = True
-        build.compose(b, g, {}, {}, set(), mem)
+        build.compose(b, build.ComposeContext(g, {}, {}, set(), mem))
         jobs = build.math_jobs([head, b], "PRE")
         self.assertEqual(len(jobs), 3)  # x, x = 0 inside def, y = 1
 
