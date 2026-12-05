@@ -347,88 +347,32 @@ class Beat:
         self.fig = None  # '@fig NAME part:term, ...': the figure beside this beat, and what it points to
 
 
-def read_beats(path, G):
-    meta, beats, scope, section = {"title": path.stem}, [], None, ""
-    fig = [None]
-    say_memo, prev = {}, {}
-    mem, ctx = Memory(G.memory), {}
-    cf = path.with_suffix(
-        ".context.txt"
-    )  # LINE key => the reminder that fits that sentence
-    for l in cf.read_text().splitlines() if cf.exists() else []:
-        left, sep, text = l.rpartition(" => ")
+def _load_context(path):
+    """Read LINE key => reminder overrides from the companion .context.txt file."""
+    cf = path.with_suffix(".context.txt")
+    if not cf.exists():
+        return {}
+    ctx = {}
+    for line in cf.read_text().splitlines():
+        left, sep, text = line.rpartition(" => ")
         num, _, key = left.strip().partition(" ")
         if sep and text.strip() and num.isdigit():
             ctx[(int(num), key.strip())] = text.strip()
+    return ctx
 
-    def keep(b):
-        """Add a beat and its pages. The listener has now heard them: move the clock."""
-        pages = more_beats(b)
-        for x in [b] + pages:
-            x.fig = fig[0]
-        mem.side.now = mem.now
-        for k in dict.fromkeys(b.told):
-            mem.told(k)
-        for k in dict.fromkeys(b.told_side):
-            mem.side.told(k)
-        own = sum(
-            len(t.split()) for kind, t, _ in pieces(b) if kind not in ("def", "wsym")
-        )
-        mem.now += own * PACE / 165 * 60
-        beats.extend([b] + pages)
 
-    for f in own_files(
-        path.parent, path, ".say.txt"
-    ):  # TeX => spoken form, one per line
-        for l in f.read_text().splitlines():
-            tex, sep, say = l.rpartition(" => ")
-            if sep and say.strip() and not l.startswith("#"):
-                say_memo[" ".join(textoks(tex.strip().strip("$")))] = say.strip()
-    for n, line in enumerate(path.read_text().replace("\u2019", "'").splitlines(), 1):
-        line = line.strip()
-        if not line or line.startswith("%"):
-            continue
-        src = f"{path.name}:{n}"
-        if line.startswith("## "):
-            b = Beat("head", line[3:].strip(), scope, "", src)
-            compose(b, G, say_memo, prev)
-            section = b.section = re.sub(
-                r"\s+", " ", re.sub(r"\$[^$]*\$", "\u2026", b.raw)
-            )  # short label for the header
-            keep(b)
-            continue
-        elif line.startswith("# "):
-            meta["title"] = line[2:].strip()
-            continue
-        elif line.startswith("@"):
-            k, _, v = line[1:].partition(" ")
-            if k == "scope":
-                scope = v.strip() or None
-            elif k == "fig":
-                fig[0] = v.strip() or None
-            else:
-                meta[k] = v.strip()
-            continue
-        elif line.startswith("~ "):
-            b = Beat("narr", line[2:].strip(), scope, section, src)
-        else:
-            quote = line.startswith("> ")
-            line = line[2:].strip() if quote else line
-            helped = (
-                set()
-            )  # a word inside a definition gets its meaning once per sentence
-            for n_part, part in enumerate(
-                auto_split(line, G, scope, section, say_memo, mem)
-            ):
-                b = Beat("prose", part, scope, section, src)
-                b.cont, b.quote = n_part > 0, quote
-                compose(b, G, say_memo, prev, helped, mem, ctx)
-                prev = b.colour
-                keep(b)
-            continue
-        compose(b, G, say_memo, prev, None, mem, ctx)
-        prev = b.colour
-        keep(b)
+def _load_say_memo(path):
+    """Read TeX => spoken form overrides from companion .say.txt files."""
+    memo = {}
+    for f in own_files(path.parent, path, ".say.txt"):
+        for line in f.read_text().splitlines():
+            tex, sep, say = line.rpartition(" => ")
+            if sep and say.strip() and not line.startswith("#"):
+                memo[" ".join(textoks(tex.strip().strip("$")))] = say.strip()
+    return memo
+
+
+def _make_title_beat(meta, path):
     title = Beat("title", meta["title"], None, "", path.name)
     opening = meta["title"].rstrip(".") + "."
     if meta.get("authors"):
@@ -441,7 +385,77 @@ def read_beats(path, G):
     title.segs = [("text", opening)]
     title.meta = meta
     title.fig = meta.get("cover")
-    return meta, [title] + beats
+    return title
+
+
+def _record_beat(b, fig, mem, beats):
+    """Add a beat and its follow-up pages, then advance the listener memory clock."""
+    pages = more_beats(b)
+    for x in [b] + pages:
+        x.fig = fig
+    mem.side.now = mem.now
+    for k in dict.fromkeys(b.told):
+        mem.told(k)
+    for k in dict.fromkeys(b.told_side):
+        mem.side.told(k)
+    own = sum(len(t.split()) for kind, t, _ in pieces(b) if kind not in ("def", "wsym"))
+    mem.now += own * PACE / 165 * 60
+    beats.extend([b] + pages)
+
+
+def read_beats(path, G):
+    meta, beats, scope, section, fig = {"title": path.stem}, [], None, "", None
+    say_memo, prev = _load_say_memo(path), {}
+    mem, ctx = Memory(G.memory), _load_context(path)
+
+    for n, raw_line in enumerate(
+        path.read_text().replace("\u2019", "'").splitlines(), 1
+    ):
+        line = raw_line.strip()
+        if not line or line.startswith("%"):
+            continue
+        src = f"{path.name}:{n}"
+        if line.startswith("## "):
+            b = Beat("head", line[3:].strip(), scope, "", src)
+            compose(b, G, say_memo, prev)
+            section = b.section = re.sub(
+                r"\s+", " ", re.sub(r"\$[^$]*\$", "\u2026", b.raw)
+            )
+            _record_beat(b, fig, mem, beats)
+            continue
+        if line.startswith("# "):
+            meta["title"] = line[2:].strip()
+            continue
+        if line.startswith("@"):
+            k, _, v = line[1:].partition(" ")
+            val = v.strip()
+            if k == "scope":
+                scope = val or None
+                continue
+            if k == "fig":
+                fig = val or None
+                continue
+            meta[k] = val
+            continue
+        if line.startswith("~ "):
+            b = Beat("narr", line[2:].strip(), scope, section, src)
+            compose(b, G, say_memo, prev, None, mem, ctx)
+            prev = b.colour
+            _record_beat(b, fig, mem, beats)
+            continue
+        quote = line.startswith("> ")
+        line = line[2:].strip() if quote else line
+        helped = set()  # a word inside a definition gets its meaning once per sentence
+        for n_part, part in enumerate(
+            auto_split(line, G, scope, section, say_memo, mem)
+        ):
+            b = Beat("prose", part, scope, section, src)
+            b.cont, b.quote = n_part > 0, quote
+            compose(b, G, say_memo, prev, helped, mem, ctx)
+            prev = b.colour
+            _record_beat(b, fig, mem, beats)
+
+    return meta, [_make_title_beat(meta, path)] + beats
 
 
 def more_beats(b):
@@ -1487,9 +1501,9 @@ def build_math(jobs, cache, preamble, njobs):
         )
         if r.returncode:
             err = "\n".join(
-                l
-                for l in r.stdout.splitlines()
-                if l.startswith("!") or l.startswith("l.")
+                line
+                for line in r.stdout.splitlines()
+                if line.startswith("!") or line.startswith("l.")
             )
             die("pdflatex failed on a formula:\n" + err[:1500])
         order = []
@@ -1531,89 +1545,95 @@ def esc(s):
     return html.escape(s, quote=False)
 
 
-def beat_html(b, meta, idx, total, lit, part, enter, mathref):
-    """HTML for one state: `lit` definitions are in colour, the next one is `part` of the way there."""
+def _underline_helpers(chunk, rest):
+    """Escape plain words of a meaning and underline the first use of each helper word."""
+    h_ = esc(chunk)
+    for h in list(rest):
+        new = re.sub(
+            r"(?<![\w>])(" + re.escape(esc(h)) + r")(?![\w<])",
+            r'<span class="h">\1</span>',
+            h_,
+            count=1,
+        )
+        if new != h_:
+            h_ = new
+            rest.remove(h)
+    return h_
+
+
+def _def_piece_html(b, t, x, progress, mathref):
+    key, lead, trail, helpers, head, sub = x
+    k1 = f'<span class="k">{esc(lead)}</span>' if lead else ""
+    k2 = f'<span class="k">{trail}</span>' if trail else ""
+    rest = sorted(set(helpers), key=len, reverse=True)
+    raw, body_, at = (t[len(head) :] if head else t), "", 0
+    for m in DMATH.finditer(raw):  # a formula takes the colour of its meaning
+        uri, (w, h, d) = mathref(m.group(1).strip(), False, True)
+        body_ += _underline_helpers(raw[at : m.start()], rest) + (
+            f'<span class="fm" style="width:{(w + 2) / 10 * 1.2:.3f}em;height:{(h + d + 2) / 10 * 1.2:.3f}em;'
+            f'vertical-align:{-(d + 1) / 10 * 1.2:.3f}em;margin-right:-0.1em;-webkit-mask-image:url({uri});mask-image:url({uri})"></span>'
+        )
+        at = m.end()
+    body_ += _underline_helpers(raw[at:], rest)
+    if head:
+        body_ = f"<b>{esc(head)}</b>" + body_
+    return f'<span class="d{" sub" if sub else ""}" style="--c:var(--c{b.colour[key]});--p:{progress}">{k1}{body_}{k2}</span>'
+
+
+def _piece_html(b, kind, t, x, def_state, mathref):
+    if kind == "text":
+        return esc(t)
+    if kind == "term":
+        nw = " nw" if len(t) <= 30 else ""
+        if x in b.colour:
+            return (
+                f'<span class="t{nw}" style="--c:var(--c{b.colour[x]})">{esc(t)}</span>'
+            )
+        return f'<span class="t t0{nw}">{esc(t)}</span>'  # known term: quiet outline
+    if kind == "def":
+        n, lit, part = def_state[0], def_state[1], def_state[2]
+        progress = 1 if n < lit else (part if n == lit else 0)
+        def_state[0] = n + 1
+        return _def_piece_html(b, t, x, progress, mathref)
+    disp = kind == "dmath"
+    mid, (w, h, d) = mathref(x, disp)
+    s = 1.34 if disp else 1.0 if b.kind == "head" else 1.2
+    img = (
+        f'<img src="{mid}" style="height:{(h + d + 2) / 10 * s:.3f}em;'
+        f'vertical-align:{-(d + 1) / 10 * s:.3f}em">'
+    )
+    return f'<span class="dm">{img}</span>' if disp else img
+
+
+def _beat_body_html(b, meta, lit, part, mathref):
     if b.kind == "title":
         m = b.meta
-        body = (
+        return (
             f'<div class="card"><div class="eyebrow">{esc(m.get("source", ""))}</div><h1>{esc(m["title"])}</h1>'
             f'<div class="by">{esc(m.get("authors", ""))}</div>'
             f'<div class="how">Each <span class="t" style="--c:var(--c1)">technical word</span> '
             f'<span class="d" style="--c:var(--c1);--p:1"><span class="k">comes with</span> its meaning in the same colour</span></div></div>'
         )
-    else:
-        out, n = [], 0
-        for kind, t, x in pieces(b):
-            if kind == "text":
-                out.append(esc(t))
-            elif kind == "term":
-                nw = " nw" if len(t) <= 30 else ""
-                if x in b.colour:
-                    out.append(
-                        f'<span class="t{nw}" style="--c:var(--c{b.colour[x]})">{esc(t)}</span>'
-                    )
-                else:  # a term that the listener knows: a quiet outline, no colour
-                    out.append(f'<span class="t t0{nw}">{esc(t)}</span>')
-            elif kind == "def":
-                key, lead, trail, helpers, head, sub = x
-                p = 1 if n < lit else (part if n == lit else 0)
-                n += 1
-                k1 = f'<span class="k">{esc(lead)}</span>' if lead else ""
-                k2 = f'<span class="k">{trail}</span>' if trail else ""
-                rest = sorted(set(helpers), key=len, reverse=True)
-
-                def words(chunk):
-                    """Plain words of a meaning: the first use of each helper word is underlined."""
-                    h_ = esc(chunk)
-                    for h in list(rest):
-                        new = re.sub(
-                            r"(?<![\w>])(" + re.escape(esc(h)) + r")(?![\w<])",
-                            r'<span class="h">\1</span>',
-                            h_,
-                            count=1,
-                        )
-                        if new != h_:
-                            h_ = new
-                            rest.remove(h)
-                    return h_
-
-                raw, body_, at = (t[len(head) :] if head else t), "", 0
-                for m in DMATH.finditer(
-                    raw
-                ):  # a formula takes the colour of its meaning
-                    uri, (w, h, d) = mathref(m.group(1).strip(), False, True)
-                    body_ += words(raw[at : m.start()]) + (
-                        f'<span class="fm" style="width:{(w + 2) / 10 * 1.2:.3f}em;height:{(h + d + 2) / 10 * 1.2:.3f}em;'
-                        f'vertical-align:{-(d + 1) / 10 * 1.2:.3f}em;margin-right:-0.1em;-webkit-mask-image:url({uri});mask-image:url({uri})"></span>'
-                    )
-                    at = m.end()
-                body_ += words(raw[at:])
-                if head:
-                    body_ = f"<b>{esc(head)}</b>" + body_
-                out.append(
-                    f'<span class="d{" sub" if sub else ""}" style="--c:var(--c{b.colour[key]});--p:{p}">{k1}{body_}{k2}</span>'
-                )
-            else:
-                tex = x
-                disp = kind == "dmath"
-                mid, (w, h, d) = mathref(tex, disp)
-                s = 1.34 if disp else 1.0 if b.kind == "head" else 1.2
-                img = (
-                    f'<img src="{mid}" style="height:{(h + d + 2) / 10 * s:.3f}em;'
-                    f'vertical-align:{-(d + 1) / 10 * s:.3f}em">'
-                )
-                out.append(f'<span class="dm">{img}</span>' if disp else img)
-        tag = (
-            "From the text"
-            if b.quote
-            else {"narr": "Not in the text", "more": "Words in the meanings"}.get(
-                b.kind, ""
-            )
+    def_state = [0, lit, part]
+    rendered = "".join(
+        _piece_html(b, kind, t, x, def_state, mathref) for kind, t, x in pieces(b)
+    )
+    if b.kind == "head":
+        return f'<div class="card"><div class="eyebrow">{esc(meta["title"])}</div><h1>{rendered}</h1></div>'
+    eyebrow = (
+        "From the text"
+        if b.quote
+        else {"narr": "Not in the text", "more": "Words in the meanings"}.get(
+            b.kind, ""
         )
-        tag = f'<div class="eyebrow">{tag}</div>' if tag else ""
-        body = f'{tag}<p class="s {b.kind}">{"".join(out)}</p>'
-        if b.kind == "head":
-            body = f'<div class="card"><div class="eyebrow">{esc(meta["title"])}</div><h1>{"".join(out)}</h1></div>'
+    )
+    tag = f'<div class="eyebrow">{eyebrow}</div>' if eyebrow else ""
+    return f'{tag}<p class="s {b.kind}">{rendered}</p>'
+
+
+def beat_html(b, meta, idx, total, lit, part, enter, mathref):
+    """HTML for one state: `lit` definitions are in colour, the next one is `part` of the way there."""
+    body = _beat_body_html(b, meta, lit, part, mathref)
     pct = 100 * idx / max(1, total - 1)
     fig = fig_html(b, meta) if b.fig else ""
     return (
@@ -2207,8 +2227,8 @@ def main():
         if auto:
             n = sum(
                 1
-                for l in f.read_text().splitlines()
-                if l.strip() and l.strip()[0] not in "#@%"
+                for line in f.read_text().splitlines()
+                if line.strip() and line.strip()[0] not in "#@%"
             )
             a.motion = "full" if n <= 400 else "steps"
         build_chapter(f, G, a, work)
