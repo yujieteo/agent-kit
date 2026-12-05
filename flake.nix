@@ -29,7 +29,6 @@
                 fi
                 PYTHONPATH=$(cd "$r" && pwd) exec python3 -m kit "$@"
               fi
-              export AGENT_KIT_COPY=1
               PYTHONPATH=${src} exec python3 -m kit "$@"
             '';
           };
