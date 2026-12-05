@@ -92,7 +92,7 @@ sys.path.insert(0, str(scripts))
 import build
 
 # 1. Tight beat must stay strictly monotonic and strictly before t_end.
-tl = build.beat_timeline(1.0, 1.0, 1.25, 0.1, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6], "full", lambda *a: f"f{a}")
+tl = build.beat_timeline(build.BeatWindow(1.0, 1.0, 1.25, 0.1), [0.1, 0.2, 0.3, 0.4, 0.5, 0.6], "full", lambda *a: f"f{a}")
 ts = [x[0] for x in tl]
 assert all(a < b for a, b in zip(ts, ts[1:])), f"non-monotonic timeline: {ts}"
 assert all(x < 1.25 for x in ts), f"timestamp exceeded t_end: {ts}"

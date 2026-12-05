@@ -203,19 +203,20 @@ class ComposeAndHtmlTest(unittest.TestCase):
             )
 
         meta = {"title": "Doc", "source": "arXiv:0000"}
-        html_prose = build.beat_html(b, meta, 1, 3, 0, 0.5, 1, mathref)
+        rctx = build.BeatRenderContext(meta, 3, mathref)
+        html_prose = build.beat_html(b, 1, build.BeatFrameState(0, 0.5, 1), rctx)
         self.assertIn('class="eyebrow">From the text<', html_prose)
         self.assertIn('class="t nw" style="--c:var(--c1)"', html_prose)
         self.assertIn('class="fm"', html_prose)
         self.assertIn('<span class="h">point</span>', html_prose)
         self.assertIn("--p:0.5", html_prose)
 
-        html_head = build.beat_html(head, meta, 0, 3, 0, 0, 1, mathref)
+        html_head = build.beat_html(head, 0, build.BeatFrameState(0, 0, 1), rctx)
         self.assertIn("<h1>", html_head)
         self.assertIn("<img src=", html_head)
 
         pages = build.more_beats(b)
-        html_more = build.beat_html(pages[0], meta, 2, 3, 1, 0, 1, mathref)
+        html_more = build.beat_html(pages[0], 2, build.BeatFrameState(1, 0, 1), rctx)
         self.assertIn("Words in the meanings", html_more)
         self.assertIn("<b>point</b>", html_more)
 

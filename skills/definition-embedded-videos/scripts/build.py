@@ -25,7 +25,7 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 # teoyujie.org series colours (blue, orange, violet, grass). The last two are the same
@@ -1658,13 +1658,41 @@ def _underline_helpers(chunk, rest):
     return h_
 
 
-def _def_piece_html(b, t, x, progress, mathref):
+@dataclass(frozen=True)
+class BeatFrameState:
+    lit: int
+    part: float = 0
+    enter: float = 1
+
+
+@dataclass(frozen=True)
+class BeatRenderContext:
+    meta: dict[str, str]
+    total: int
+    mathref: Callable[..., Any]
+    work_root: Path | None = None
+
+
+@dataclass
+class _DefReveal:
+    lit: int
+    part: float
+    index: int = 0
+
+    def next_progress(self):
+        n = self.index
+        self.index += 1
+        return 1 if n < self.lit else (self.part if n == self.lit else 0)
+
+
+def _def_piece_html(b, piece, progress, render_ctx):
+    x = piece.extra
     k1 = f'<span class="k">{esc(x.lead)}</span>' if x.lead else ""
     k2 = f'<span class="k">{x.trail}</span>' if x.trail else ""
     rest = sorted(set(x.helpers), key=len, reverse=True)
-    raw, body_, at = (t[len(x.head) :] if x.head else t), "", 0
+    raw, body_, at = (piece.text[len(x.head) :] if x.head else piece.text), "", 0
     for m in DMATH.finditer(raw):  # a formula takes the colour of its meaning
-        uri, (w, h, d) = mathref(m.group(1).strip(), False, True)
+        uri, (w, h, d) = render_ctx.mathref(m.group(1).strip(), False, True)
         body_ += _underline_helpers(raw[at : m.start()], rest) + (
             f'<span class="fm" style="width:{(w + 2) / 10 * 1.2:.3f}em;height:{(h + d + 2) / 10 * 1.2:.3f}em;'
             f'vertical-align:{-(d + 1) / 10 * 1.2:.3f}em;margin-right:-0.1em;-webkit-mask-image:url({uri});mask-image:url({uri})"></span>'
@@ -1676,23 +1704,18 @@ def _def_piece_html(b, t, x, progress, mathref):
     return f'<span class="d{" sub" if x.sub else ""}" style="--c:var(--c{b.colour[x.key]});--p:{progress}">{k1}{body_}{k2}</span>'
 
 
-def _piece_html(b, kind, t, x, def_state, mathref):
-    if kind == "text":
-        return esc(t)
-    if kind == "term":
-        nw = " nw" if len(t) <= 30 else ""
-        if x in b.colour:
-            return (
-                f'<span class="t{nw}" style="--c:var(--c{b.colour[x]})">{esc(t)}</span>'
-            )
-        return f'<span class="t t0{nw}">{esc(t)}</span>'  # known term: quiet outline
-    if kind == "def":
-        n, lit, part = def_state[0], def_state[1], def_state[2]
-        progress = 1 if n < lit else (part if n == lit else 0)
-        def_state[0] = n + 1
-        return _def_piece_html(b, t, x, progress, mathref)
-    disp = kind == "dmath"
-    mid, (w, h, d) = mathref(x, disp)
+def _piece_html(b, piece, reveal, render_ctx):
+    if piece.kind == "text":
+        return esc(piece.text)
+    if piece.kind == "term":
+        nw = " nw" if len(piece.text) <= 30 else ""
+        if piece.extra in b.colour:
+            return f'<span class="t{nw}" style="--c:var(--c{b.colour[piece.extra]})">{esc(piece.text)}</span>'
+        return f'<span class="t t0{nw}">{esc(piece.text)}</span>'  # known term: quiet outline
+    if piece.kind == "def":
+        return _def_piece_html(b, piece, reveal.next_progress(), render_ctx)
+    disp = piece.kind == "dmath"
+    mid, (w, h, d) = render_ctx.mathref(piece.extra, disp)
     s = 1.34 if disp else 1.0 if b.kind == "head" else 1.2
     img = (
         f'<img src="{mid}" style="height:{(h + d + 2) / 10 * s:.3f}em;'
@@ -1701,7 +1724,7 @@ def _piece_html(b, kind, t, x, def_state, mathref):
     return f'<span class="dm">{img}</span>' if disp else img
 
 
-def _beat_body_html(b, meta, lit, part, mathref):
+def _beat_body_html(b, state, render_ctx):
     if b.kind == "title":
         m = b.meta
         return (
@@ -1710,12 +1733,10 @@ def _beat_body_html(b, meta, lit, part, mathref):
             f'<div class="how">Each <span class="t" style="--c:var(--c1)">technical word</span> '
             f'<span class="d" style="--c:var(--c1);--p:1"><span class="k">comes with</span> its meaning in the same colour</span></div></div>'
         )
-    def_state = [0, lit, part]
-    rendered = "".join(
-        _piece_html(b, kind, t, x, def_state, mathref) for kind, t, x in pieces(b)
-    )
+    reveal = _DefReveal(state.lit, state.part)
+    rendered = "".join(_piece_html(b, piece, reveal, render_ctx) for piece in pieces(b))
     if b.kind == "head":
-        return f'<div class="card"><div class="eyebrow">{esc(meta["title"])}</div><h1>{rendered}</h1></div>'
+        return f'<div class="card"><div class="eyebrow">{esc(render_ctx.meta["title"])}</div><h1>{rendered}</h1></div>'
     eyebrow = (
         "From the text"
         if b.quote
@@ -1727,29 +1748,32 @@ def _beat_body_html(b, meta, lit, part, mathref):
     return f'{tag}<p class="s {b.kind}">{rendered}</p>'
 
 
-def beat_html(b, meta, idx, total, lit, part, enter, mathref):
-    """HTML for one state: `lit` definitions are in colour, the next one is `part` of the way there."""
-    body = _beat_body_html(b, meta, lit, part, mathref)
-    pct = 100 * idx / max(1, total - 1)
-    fig = fig_html(b, meta) if b.fig else ""
+def beat_html(b, idx, state, render_ctx):
+    """HTML for one state: `state.lit` definitions are in colour, the next one is `state.part` of the way there."""
+    body = _beat_body_html(b, state, render_ctx)
+    pct = 100 * idx / max(1, render_ctx.total - 1)
+    fig = fig_html(b, render_ctx.work_root) if b.fig else ""
+    meta = render_ctx.meta
     return (
         f'<header><span class="name">{esc(meta["title"])}</span><span class="sec">{esc(b.section)}</span></header>'
-        f'<main{" class=withfig" if fig else ""}>{fig}<div id="beat" style="opacity:{enter}">{body}</div></main>'
+        f'<main{" class=withfig" if fig else ""}>{fig}<div id="beat" style="opacity:{state.enter}">{body}</div></main>'
         f'<footer><div class="bar"><i style="width:{pct:.2f}%"></i></div>'
-        f'<div class="foot"><span>{esc(meta.get("source", ""))}</span><span>{idx + 1} / {total}</span></div></footer>'
+        f'<div class="foot"><span>{esc(meta.get("source", ""))}</span><span>{idx + 1} / {render_ctx.total}</span></div></footer>'
     )
 
 
 FIGS = {}
 
 
-def fig_html(b, meta):
+def fig_html(b, work_root):
     """The figure beside a beat: WORK/figs/NAME.svg, inlined. A part is an element with data-p="part"; its label
     (text and leader line) has data-l="part". '@fig NAME a:term, b' dims the other parts and shows the labels of a and b,
     each in the colour of its term in this beat (ink if the term has no colour here)."""
     name, _, spec = b.fig.partition(" ")
     if name not in FIGS:
-        f = meta["_work"] / "figs" / f"{name}.svg"
+        if work_root is None:
+            die(f"{b.src}: no work directory for figure {name}")
+        f = work_root / "figs" / f"{name}.svg"
         if not f.exists():
             die(f"{b.src}: no figure {f}")
         FIGS[name] = re.sub(r"<\?xml[^>]*>", "", f.read_text())
@@ -1873,8 +1897,58 @@ def ffconcat_quote(path):
     return "'" + str(path).replace("'", r"'\''") + "'"
 
 
-def beat_timeline(t, t_voice, t_end, dur, starts, motion, fr):
-    """Build strictly monotonic (timestamp, frame) entries within [t, t_end)."""
+@dataclass(frozen=True)
+class BeatWindow:
+    start: float
+    voice_start: float
+    end: float
+    duration: float
+
+
+@dataclass(frozen=True)
+class ChapterConfig:
+    path: Path
+    glossary: Any
+    args: Any
+    work: Path
+    cache: Path
+    out: Path
+    meta: dict[str, str]
+    work_root: Path
+
+
+@dataclass(frozen=True)
+class BeatAudio:
+    text: str
+    starts: list[float]
+    audio_hash: str
+
+
+@dataclass(frozen=True)
+class TimelineFrame:
+    at: float
+    frame_id: str
+    html: str
+
+
+@dataclass(frozen=True)
+class TimelineBuild:
+    entries: list[TimelineFrame]
+    pcm: list[bytes]
+    srt: list[tuple[float, float, str]]
+    chapters: list[tuple[float, str]]
+    total: float
+    rate: int = 24000
+
+
+def beat_timeline(window, starts, motion, fr):
+    """Build strictly monotonic (timestamp, frame) entries within [window.start, window.end)."""
+    t, t_voice, t_end, dur = (
+        window.start,
+        window.voice_start,
+        window.end,
+        window.duration,
+    )
     out = []
     if motion == "full" and t + 2 * TWEEN < t_end - 0.01:
         out += [
@@ -2015,32 +2089,32 @@ def _report_chapter_checks(path, beats, a, work):
     return bool(problems)
 
 
-def _run_lint_mode(path, beats, G, a, work, cache, failed):
+def _run_lint_mode(cfg, beats, failed):
     nt = sum(len(b.colour) for b in beats if b.kind != "more")
     nk = sum(b.known for b in beats)
     nh = sum(len(b.more) for b in beats)
     words = sum(len(spoken(b)[0].split()) for b in beats)
     print(
-        f"  {path.name}: {len(beats)} beats, {nt} definitions and reminders in the sentences, {nk} terms left alone "
+        f"  {cfg.path.name}: {len(beats)} beats, {nt} definitions and reminders in the sentences, {nk} terms left alone "
         f"because the listener knows them, {nh} meanings of words inside definitions, "
         f"{words} spoken words (about {words / 165:.0f} min)"
     )
-    if a.narration:  # what the voice will say, one beat per paragraph
-        (work / f"{path.stem}.narration.txt").write_text(
+    if cfg.args.narration:  # what the voice will say, one beat per paragraph
+        (cfg.work / f"{cfg.path.stem}.narration.txt").write_text(
             "\n\n".join(
-                f"[{(b.src or ':').rsplit(':', 1)[-1]}] {for_voice(spoken(b)[0], G)}"
+                f"[{(b.src or ':').rsplit(':', 1)[-1]}] {for_voice(spoken(b)[0], cfg.glossary)}"
                 for b in beats
             )
             + "\n"
         )
-    if a.formulas:
-        ensure_cache_tag(cache)
-        pre = preamble(work, path)
+    if cfg.args.formulas:
+        ensure_cache_tag(cfg.cache)
+        pre = preamble(cfg.work, cfg.path)
         mj = math_jobs(beats, pre)
-        build_math(mj, cache / "math", pre, a.jobs)
-        print(f"  {path.name}: {len(mj)} formulas compile")
+        build_math(mj, cfg.cache / "math", pre, cfg.args.jobs)
+        print(f"  {cfg.path.name}: {len(mj)} formulas compile")
     if failed:
-        die(f"{path.name} is not ready to build: see the lines above")
+        die(f"{cfg.path.name} is not ready to build: see the lines above")
 
 
 def _make_mathref(cache, pre, dims):
@@ -2071,40 +2145,47 @@ def _beat_gap(beats, i):
     return lead, tail
 
 
-def _read_pcm(wav_path, rate):
-    with wave.open(str(wav_path)) as w:
-        if w.getframerate() != rate or w.getnchannels() != 1 or w.getsampwidth() != 2:
-            die(f"unexpected audio format in {wav_path.name}")
-        return w.readframes(w.getnframes())
+def _frame_renderer(beat, idx, render_ctx):
+    def fr(lit, part=0, enter=1):
+        return beat_html(beat, idx, BeatFrameState(lit, part, enter), render_ctx)
+
+    return fr
 
 
-def _assemble_timeline(
-    beats, said, audio_hashes, cache, meta, motion, mathref, rate=24000
-):
-    tl, t, pcm, srt, chapters = [], 0.0, [], [], []
-    for i, (b, (text, starts), h) in enumerate(zip(beats, said, audio_hashes)):
+def _assemble_timeline(cfg, beats, beat_audio, render_ctx):
+    rate = 24000
+    entries, t, pcm, srt, chapters = [], 0.0, [], [], []
+    for i, (b, ba) in enumerate(zip(beats, beat_audio)):
         lead, tail = _beat_gap(beats, i)
-        data = _read_pcm(cache / "audio" / f"{h}.wav", rate)
+        wav_path = cfg.cache / "audio" / f"{ba.audio_hash}.wav"
+        with wave.open(str(wav_path)) as w:
+            if (
+                w.getframerate() != rate
+                or w.getnchannels() != 1
+                or w.getsampwidth() != 2
+            ):
+                die(f"unexpected audio format in {wav_path.name}")
+            data = w.readframes(w.getnframes())
         dur = len(data) / 2 / rate
         pcm += [b"\0\0" * int(lead * rate), data, b"\0\0" * int(tail * rate)]
         t_voice, t_end = t + lead, t + lead + dur + tail
         if b.kind in ("head", "title"):
             chapters.append((t, b.section if b.kind == "head" else "Start"))
 
-        def fr(lit, part=0, enter=1, b=b, i=i):
-            return beat_html(b, meta, i, len(beats), lit, part, enter, mathref)
-
-        tl += beat_timeline(t, t_voice, t_end, dur, starts, motion, fr)
-        srt += cues(text, t_voice, t_voice + dur)
+        window = BeatWindow(t, t_voice, t_end, dur)
+        fr = _frame_renderer(b, i, render_ctx)
+        for at, frame_html in beat_timeline(window, ba.starts, cfg.args.motion, fr):
+            entries.append(TimelineFrame(at, sha(frame_html), frame_html))
+        srt += cues(ba.text, t_voice, t_voice + dur)
         t = t_end
-    return tl, pcm, srt, chapters, t
+    return TimelineBuild(entries, pcm, srt, chapters, t, rate)
 
 
-def _render_frames(tl, cache, jobs):
+def _render_frames(timeline, cfg):
     frames = {}
-    for _, h_ in tl:
-        frames.setdefault(sha(h_), h_)
-    fdir = cache / "frames"
+    for entry in timeline.entries:
+        frames.setdefault(entry.frame_id, entry.html)
+    fdir = cfg.cache / "frames"
     fdir.mkdir(exist_ok=True)
     todo = [
         {"id": k, "html": v}
@@ -2113,7 +2194,7 @@ def _render_frames(tl, cache, jobs):
     ]
     t0 = time.time()
     if todo:
-        jf = cache / f"frames-{os.getpid()}.json"
+        jf = cfg.cache / f"frames-{os.getpid()}.json"
         jf.write_text(json.dumps(todo))
         r = subprocess.run(
             [
@@ -2122,7 +2203,7 @@ def _render_frames(tl, cache, jobs):
                 str(jf),
                 str(fdir),
                 str(HERE / "frame.html"),
-                str(min(jobs, 6)),
+                str(min(cfg.args.jobs, 6)),
             ]
         )
         if r.returncode:
@@ -2131,11 +2212,12 @@ def _render_frames(tl, cache, jobs):
     return frames, len(todo), time.time() - t0
 
 
-def _write_ffconcat(path, tl, fdir, total):
+def _write_ffconcat(path, entries, fdir, total):
     lines, n_enc, last_f = ["ffconcat version 1.0"], 0, None
-    for j, (at, h_) in enumerate(tl):
-        end = tl[j + 1][0] if j + 1 < len(tl) else total
-        last_f = fdir / f"{sha(h_)}.png"
+    for j, entry in enumerate(entries):
+        at = entry.at
+        end = entries[j + 1].at if j + 1 < len(entries) else total
+        last_f = fdir / f"{entry.frame_id}.png"
         while end - at > 1e-3:
             d = min(HOLD, end - at)
             lines += [f"file {ffconcat_quote(last_f)}", f"duration {d:.4f}"]
@@ -2174,20 +2256,23 @@ def _write_ffmeta(path, meta, chapters, total):
     path.write_text("\n".join(ffm) + "\n")
 
 
-def _mux_chapter(stem, cache, out, pcm, tl, srt, chapters, meta, total, rate=24000):
-    wav = cache / f"{stem}.wav"
+def _mux_chapter(cfg, timeline):
+    stem = cfg.path.stem
+    wav = cfg.cache / f"{stem}.wav"
     with wave.open(str(wav), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(b"".join(pcm))
-    ffconcat = cache / f"{stem}.ffconcat"
-    srt_path = out / f"{stem}.srt"
-    ffmeta = cache / f"{stem}.ffmeta"
-    n_enc = _write_ffconcat(ffconcat, tl, cache / "frames", total)
-    _write_srt(srt_path, srt)
-    _write_ffmeta(ffmeta, meta, chapters, total)
-    mp4 = out / f"{stem}.mp4"
+        w.setframerate(timeline.rate)
+        w.writeframes(b"".join(timeline.pcm))
+    ffconcat = cfg.cache / f"{stem}.ffconcat"
+    srt_path = cfg.out / f"{stem}.srt"
+    ffmeta = cfg.cache / f"{stem}.ffmeta"
+    n_enc = _write_ffconcat(
+        ffconcat, timeline.entries, cfg.cache / "frames", timeline.total
+    )
+    _write_srt(srt_path, timeline.srt)
+    _write_ffmeta(ffmeta, cfg.meta, timeline.chapters, timeline.total)
+    mp4 = cfg.out / f"{stem}.mp4"
     t0 = time.time()
     subprocess.run(
         [
@@ -2244,7 +2329,7 @@ def _mux_chapter(stem, cache, out, pcm, tl, srt, chapters, meta, total, rate=240
             "-movflags",
             "+faststart",
             "-t",
-            f"{total:.3f}",
+            f"{timeline.total:.3f}",
             str(mp4),
         ],
         check=True,
@@ -2263,7 +2348,7 @@ def _mux_chapter(stem, cache, out, pcm, tl, srt, chapters, meta, total, rate=240
             "0",
             "-c",
             "copy",
-            str(out / f"{stem}.m4a"),
+            str(cfg.out / f"{stem}.m4a"),
         ],
         check=True,
     )
@@ -2277,21 +2362,20 @@ def build_chapter(path, G, a, work):
     cache, out = work / ".cache", work / "out"
     out.mkdir(exist_ok=True)
     meta, beats = read_beats(path, G)
-    meta["_work"] = path.parent
+    cfg = ChapterConfig(path, G, a, work, cache, out, meta, path.parent)
     failed = _report_chapter_checks(path, beats, a, work)
     if failed and not a.lint:
         die("fix the beats above")
     if a.lint:
-        _run_lint_mode(path, beats, G, a, work, cache, failed)
+        _run_lint_mode(cfg, beats, failed)
         return
 
     ensure_cache_tag(cache)
     said = [spoken(b) for b in beats]
-    ah = [sha(a.engine, a.voice, for_voice(s, G)) for s, _ in said]
+    voiced = [for_voice(s, G) for s, _ in said]
+    ah = [sha(a.engine, a.voice, v) for v in voiced]
     t0 = time.time()
-    n_tts = build_audio(
-        {h: for_voice(s, G) for h, (s, _) in zip(ah, said)}, cache / "audio", a, a.jobs
-    )
+    n_tts = build_audio(dict(zip(ah, voiced)), cache / "audio", a, a.jobs)
     t_tts = time.time() - t0
 
     pre = preamble(work, path)
@@ -2301,18 +2385,16 @@ def build_chapter(path, G, a, work):
     t_math = time.time() - t0
 
     mathref = _make_mathref(cache, pre, dims)
-    tl, pcm, srt, chapters, total = _assemble_timeline(
-        beats, said, ah, cache, meta, a.motion, mathref
-    )
-    frames, n_new_frames, t_frames = _render_frames(tl, cache, a.jobs)
-    mp4, n_enc, t_mux = _mux_chapter(
-        path.stem, cache, out, pcm, tl, srt, chapters, meta, total
-    )
+    render_ctx = BeatRenderContext(meta, len(beats), mathref, cfg.work_root)
+    beat_audio = [BeatAudio(text, starts, h) for (text, starts), h in zip(said, ah)]
+    timeline = _assemble_timeline(cfg, beats, beat_audio, render_ctx)
+    frames, n_new_frames, t_frames = _render_frames(timeline, cfg)
+    mp4, n_enc, t_mux = _mux_chapter(cfg, timeline)
     wall = time.time() - t_start
     print(
-        f"  {mp4.name}: {total / 60:.1f} min, {len(beats)} beats, {len(frames)} frames ({n_enc} encoded)\n"
+        f"  {mp4.name}: {timeline.total / 60:.1f} min, {len(beats)} beats, {len(frames)} frames ({n_enc} encoded)\n"
         f"    voice {t_tts:.1f}s ({n_tts} new) · formulas {t_math:.1f}s ({n_math} new) · "
-        f"frames {t_frames:.1f}s ({n_new_frames} new) · mux {t_mux:.1f}s · total {wall:.1f}s = {total / wall:.0f}x real time"
+        f"frames {t_frames:.1f}s ({n_new_frames} new) · mux {t_mux:.1f}s · total {wall:.1f}s = {timeline.total / wall:.0f}x real time"
     )
 
 
