@@ -60,12 +60,9 @@ def brace(s, i):
         if c == "\\":
             j += 2
             continue
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return s[i + 1 : j], j + 1
+        depth += (c == "{") - (c == "}")
+        if c == "}" and depth == 0:
+            return s[i + 1 : j], j + 1
         j += 1
     return s[i + 1 :], len(s)
 
@@ -119,9 +116,14 @@ def load(path, seen=()):
     return re.sub(r"\\(?:input|include)\{([^}]+)\}", inp, s)
 
 
-def number(body, pre, first_section=1):
-    """Pass 1: give sections, theorems, equations and list items their numbers; return the body with
-    the numbers written in, and the label table."""
+_NUM_RX = re.compile(
+    r"\\(section|subsection|subsubsection)(\*?)\s*(?:\[[^\]]*\])?(?=\{)|\\begin\{([A-Za-z]+\*?)\}(\[[^\]]*\])?"
+    r"|\\end\{([A-Za-z]+\*?)\}|\\label\{([^}]+)\}|\\item\b(\[[^\]]*\])?|\\appendix\b|\\\\|\\(?:nonumber|notag)\b"
+)
+_MATH_ENV_SET = set(MATH_ENVS.split("|"))
+
+
+def _parse_theorems(pre):
     thm = {}  # env -> (printed name, counter name or None, within section?)
     for m in re.finditer(
         r"\\newtheorem(\*?)\{([^}]+)\}(?:\[([^\]]+)\])?\{([^}]+)\}(?:\[([^\]]+)\])?",
@@ -129,191 +131,218 @@ def number(body, pre, first_section=1):
     ):
         star, env, shared, name, within = m.groups()
         thm[env] = (name, None if star else (shared or env), bool(within))
-    for env, (name, ctr, within) in list(thm.items()):
+    for env, (name, ctr, _within) in list(thm.items()):
         if ctr in thm and ctr != env:
             thm[env] = (name, ctr, thm[ctr][2])
-    eq_in_sec = bool(re.search(r"\\numberwithin\{equation\}\{section\}", pre))
-    eq_in_ssec = bool(
-        re.search(
-            r"\\numberwithin\{equation\}\{subsection\}|\\@addtoreset\{equation\}\{subsection\}",
-            pre,
-        )
-    )
-    rx = re.compile(
-        r"\\(section|subsection|subsubsection)(\*?)\s*(?:\[[^\]]*\])?(?=\{)|\\begin\{([A-Za-z]+\*?)\}(\[[^\]]*\])?"
-        r"|\\end\{([A-Za-z]+\*?)\}|\\label\{([^}]+)\}|\\item\b(\[[^\]]*\])?|\\appendix\b|\\\\|\\(?:nonumber|notag)\b"
-    )
-    sec = [first_section - 1, 0, 0]
-    counters, eq, labels, stack, out, pos, appendix = Counter(), 0, {}, [], [], 0, False
+    return thm
 
-    def secnum(level):
-        head = chr(64 + sec[0]) if appendix else str(sec[0])
-        return ".".join([head] + [str(x) for x in sec[1 : level + 1]])
 
-    def eqnum():
-        if eq_in_ssec:
-            return f"{secnum(1)}.{eq}"
-        return f"{secnum(0)}.{eq}" if eq_in_sec else str(eq)
-
-    for m in rx.finditer(body):
-        out.append(body[pos : m.start()])
-        pos = m.end()
-        tok = m.group(0)
-        if m.group(1):
-            level = ["section", "subsection", "subsubsection"].index(m.group(1))
-            if m.group(2):
-                out.append(f"\\{m.group(1)}\u27e6\u27e7")
-            else:
-                sec[level] += 1
-                for k in range(level + 1, 3):
-                    sec[k] = 0
-                if eq_in_ssec and level <= 1:
-                    eq = 0
-                if level == 0:
-                    for env, (_, ctr, within) in thm.items():
-                        if within:
-                            counters[ctr] = 0
-                    if eq_in_sec:
-                        eq = 0
-                out.append(f"\\{m.group(1)}\u27e6{secnum(level)}\u27e7")
-            stack[:] = [x for x in stack if x["kind"] != "sec"] + [
-                {"kind": "sec", "num": secnum(level)}
-            ]
-        elif m.group(3):
-            env, base = m.group(3), m.group(3).rstrip("*")
-            if base in MATH_ENVS.split("|"):
-                numbered = not env.endswith("*") and base != "displaymath"
-                if numbered:
-                    eq += 1
-                stack.append(
-                    {
-                        "kind": "math",
-                        "env": base,
-                        "num": eqnum() if numbered else None,
-                        "numbered": numbered,
-                        "at": m.end(),
-                    }
-                )
-                out.append(
-                    tok
-                    + (
-                        f"\u27e6{eqnum()}\u27e7"
-                        if numbered and base in ("equation", "multline")
-                        else ""
-                    )
-                )
-            elif env in thm or base in THEOREMISH:
-                name, ctr, within = thm.get(
-                    env,
-                    (
-                        THEOREMISH.get(base, base.capitalize()),
-                        None if env.endswith("*") else base,
-                        True,
-                    ),
-                )
-                if ctr == "equation":
-                    eq += 1
-                    num = eqnum()
-                elif ctr:
-                    counters[ctr] += 1
-                    num = (
-                        f"{secnum(0)}.{counters[ctr]}"
-                        if within and sec[0]
-                        else str(counters[ctr])
-                    )
-                else:
-                    num = ""
-                stack.append({"kind": "thm", "num": num})
-                out.append(
-                    f"\\begin{{THM}}\u27e6{(name + ' ' + num).strip()}\u27e7"
-                    + (m.group(4) or "")
-                )
-            elif base in ("enumerate", "itemize", "description"):
-                style = m.group(4) or ""
-                kind = (
-                    "none"
-                    if base != "enumerate"
-                    else (
-                        "roman"
-                        if re.search(r"roman|\bi\b|\(i\)", style)
-                        else "alpha"
-                        if re.search(r"alph|\(a\)|\ba\b", style)
-                        else "arabic"
-                    )
-                )
-                stack.append({"kind": "list", "style": kind, "n": 0, "num": None})
-                out.append("\\begin{LIST}")
-            elif base in (
-                "figure",
-                "table",
-            ):  # a \label inside gets the float's own number
-                counters[base] += 1
-                stack.append({"kind": "float", "num": str(counters[base])})
-                out.append(tok)
-            else:
-                stack.append({"kind": "other", "env": env})
-                out.append(tok)
-        elif m.group(5):
-            env, base = m.group(5), m.group(5).rstrip("*")
-            if stack and stack[-1]["kind"] != "sec":
-                stack.pop()
-            out.append(
-                "\\end{THM}"
-                if (env in thm or base in THEOREMISH)
-                else "\\end{LIST}"
-                if base in ("enumerate", "itemize", "description")
-                else tok
+class _Numberer:
+    def __init__(self, pre, first_section):
+        self.thm = _parse_theorems(pre)
+        self.eq_in_sec = bool(re.search(r"\\numberwithin\{equation\}\{section\}", pre))
+        self.eq_in_ssec = bool(
+            re.search(
+                r"\\numberwithin\{equation\}\{subsection\}|\\@addtoreset\{equation\}\{subsection\}",
+                pre,
             )
-        elif m.group(6):
-            ctx = next((x for x in reversed(stack) if x.get("num")), None)
-            labels[m.group(6)] = ctx["num"] if ctx else "?"
-        elif tok.startswith("\\item"):
-            lst = next((x for x in reversed(stack) if x["kind"] == "list"), None)
-            if m.group(7):
-                lab = m.group(7)[1:-1]
-            elif lst and lst["style"] != "none":
-                lst["n"] += 1
-                lab = (
-                    "(%s)"
-                    % {
-                        "roman": roman(lst["n"]),
-                        "alpha": chr(96 + lst["n"]),
-                        "arabic": str(lst["n"]),
-                    }[lst["style"]]
-                )
-            else:
-                lab = ""
-            if lst:
-                lst["num"] = lab.strip("()") or None
-            out.append(f"\\item\u27e6{lab}\u27e7")
-        elif tok == "\\appendix":
-            appendix, sec[0] = True, 0
-        elif tok == "\\\\":
-            top = stack[-1] if stack else None
-            # a row break only at brace depth 0 (not inside \substack{..}) and not a trailing \\ before \end
-            seg = (
-                re.sub(r"\\[{}]", "", body[top["at"] : m.start()])
-                if top and top.get("at") is not None
+        )
+        self.sec = [first_section - 1, 0, 0]
+        self.counters = Counter()
+        self.eq = 0
+        self.labels = {}
+        self.stack = []
+        self.appendix = False
+
+    def secnum(self, level):
+        head = chr(64 + self.sec[0]) if self.appendix else str(self.sec[0])
+        return ".".join([head] + [str(x) for x in self.sec[1 : level + 1]])
+
+    def eqnum(self):
+        if self.eq_in_ssec:
+            return f"{self.secnum(1)}.{self.eq}"
+        return f"{self.secnum(0)}.{self.eq}" if self.eq_in_sec else str(self.eq)
+
+    def _reset_section_counters(self, level):
+        for k in range(level + 1, 3):
+            self.sec[k] = 0
+        if self.eq_in_ssec and level <= 1:
+            self.eq = 0
+        if level != 0:
+            return
+        for _, ctr, within in self.thm.values():
+            if within:
+                self.counters[ctr] = 0
+        if self.eq_in_sec:
+            self.eq = 0
+
+    def on_section(self, cmd, star):
+        level = ["section", "subsection", "subsubsection"].index(cmd)
+        if star:
+            out = f"\\{cmd}\u27e6\u27e7"
+        else:
+            self.sec[level] += 1
+            self._reset_section_counters(level)
+            out = f"\\{cmd}\u27e6{self.secnum(level)}\u27e7"
+        self.stack[:] = [x for x in self.stack if x["kind"] != "sec"] + [
+            {"kind": "sec", "num": self.secnum(level)}
+        ]
+        return out
+
+    def _begin_theorem(self, env, base, opt):
+        name, ctr, within = self.thm.get(
+            env,
+            (
+                THEOREMISH.get(base, base.capitalize()),
+                None if env.endswith("*") else base,
+                True,
+            ),
+        )
+        if ctr == "equation":
+            self.eq += 1
+            num = self.eqnum()
+        elif ctr:
+            self.counters[ctr] += 1
+            num = (
+                f"{self.secnum(0)}.{self.counters[ctr]}"
+                if within and self.sec[0]
+                else str(self.counters[ctr])
+            )
+        else:
+            num = ""
+        self.stack.append({"kind": "thm", "num": num})
+        return f"\\begin{{THM}}\u27e6{(name + ' ' + num).strip()}\u27e7" + (opt or "")
+
+    def on_begin(self, env, opt, tok, end_pos):
+        base = env.rstrip("*")
+        if base in _MATH_ENV_SET:
+            numbered = not env.endswith("*") and base != "displaymath"
+            if numbered:
+                self.eq += 1
+            self.stack.append(
+                {
+                    "kind": "math",
+                    "env": base,
+                    "num": self.eqnum() if numbered else None,
+                    "numbered": numbered,
+                    "at": end_pos,
+                }
+            )
+            tag = (
+                f"\u27e6{self.eqnum()}\u27e7"
+                if numbered and base in ("equation", "multline")
                 else ""
             )
-            row = (
-                top
-                and top["kind"] == "math"
-                and top["numbered"]
-                and top["env"] in MULTIROW
-                and seg.count("{") == seg.count("}")
-                and not re.match(r"\s*\\end\{", body[m.end() :])
+            return tok + tag
+        if env in self.thm or base in THEOREMISH:
+            return self._begin_theorem(env, base, opt)
+        if base in ("enumerate", "itemize", "description"):
+            style = opt or ""
+            kind = (
+                "none"
+                if base != "enumerate"
+                else (
+                    "roman"
+                    if re.search(r"roman|\bi\b|\(i\)", style)
+                    else "alpha"
+                    if re.search(r"alph|\(a\)|\ba\b", style)
+                    else "arabic"
+                )
             )
-            if row:
-                eq += 1
-                top["num"] = eqnum()
-            out.append(tok)
-        else:  # \nonumber
-            top = stack[-1] if stack else None
-            if top and top["kind"] == "math" and top["numbered"]:
-                eq -= 1
+            self.stack.append({"kind": "list", "style": kind, "n": 0, "num": None})
+            return "\\begin{LIST}"
+        if base in ("figure", "table"):  # a \label inside gets the float's own number
+            self.counters[base] += 1
+            self.stack.append({"kind": "float", "num": str(self.counters[base])})
+            return tok
+        self.stack.append({"kind": "other", "env": env})
+        return tok
+
+    def on_end(self, env, tok):
+        base = env.rstrip("*")
+        if self.stack and self.stack[-1]["kind"] != "sec":
+            self.stack.pop()
+        if env in self.thm or base in THEOREMISH:
+            return "\\end{THM}"
+        if base in ("enumerate", "itemize", "description"):
+            return "\\end{LIST}"
+        return tok
+
+    def on_item(self, opt):
+        lst = next((x for x in reversed(self.stack) if x["kind"] == "list"), None)
+        if opt:
+            lab = opt[1:-1]
+        elif lst and lst["style"] != "none":
+            lst["n"] += 1
+            formatted = {
+                "roman": roman(lst["n"]),
+                "alpha": chr(96 + lst["n"]),
+                "arabic": str(lst["n"]),
+            }[lst["style"]]
+            lab = f"({formatted})"
+        else:
+            lab = ""
+        if lst:
+            lst["num"] = lab.strip("()") or None
+        return f"\\item\u27e6{lab}\u27e7"
+
+    def on_row_break(self, body, start, end, tok):
+        top = self.stack[-1] if self.stack else None
+        # Count a row break only at brace depth 0 (not inside \substack{..}) and not trailing before \end.
+        seg = (
+            re.sub(r"\\[{}]", "", body[top["at"] : start])
+            if top and top.get("at") is not None
+            else ""
+        )
+        row = (
+            top
+            and top["kind"] == "math"
+            and top["numbered"]
+            and top["env"] in MULTIROW
+            and seg.count("{") == seg.count("}")
+            and not re.match(r"\s*\\end\{", body[end:])
+        )
+        if row:
+            self.eq += 1
+            top["num"] = self.eqnum()
+        return tok
+
+    def step(self, body, m):
+        tok = m.group(0)
+        if m.group(1):
+            return self.on_section(m.group(1), m.group(2))
+        if m.group(3):
+            return self.on_begin(m.group(3), m.group(4), tok, m.end())
+        if m.group(5):
+            return self.on_end(m.group(5), tok)
+        if m.group(6):
+            ctx = next((x for x in reversed(self.stack) if x.get("num")), None)
+            self.labels[m.group(6)] = ctx["num"] if ctx else "?"
+            return ""
+        if tok.startswith("\\item"):
+            return self.on_item(m.group(7))
+        if tok == "\\appendix":
+            self.appendix, self.sec[0] = True, 0
+            return ""
+        if tok == "\\\\":
+            return self.on_row_break(body, m.start(), m.end(), tok)
+        top = self.stack[-1] if self.stack else None
+        if top and top["kind"] == "math" and top["numbered"]:
+            self.eq -= 1
+        return ""
+
+
+def number(body, pre, first_section=1):
+    """Pass 1: give sections, theorems, equations and list items their numbers; return the body with
+    the numbers written in, and the label table."""
+    num = _Numberer(pre, first_section)
+    out, pos = [], 0
+    for m in _NUM_RX.finditer(body):
+        out.append(body[pos : m.start()])
+        pos = m.end()
+        out.append(num.step(body, m))
     out.append(body[pos:])
-    return "".join(out), labels
+    return "".join(out), num.labels
 
 
 LETTERS = {
@@ -683,6 +712,22 @@ def from_tex(path, source, first_section=1):
             for k in fn:  # a footnote is read right after its sentence
                 emit(notes[k])
 
+    def emit_piece(piece, skipping):
+        if piece.startswith("\x02"):
+            h = piece.strip("\x02")
+            if "\x04" in h:
+                a, t, _ = h.split("\x04")
+                h = a + restore(text_clean(t, labels, macros, unknown))
+            skipping = bool(
+                re.search(r"acknowledg", h, re.I)
+            )  # not part of the argument
+            if not skipping:
+                lines.append(h)
+            return skipping
+        if piece and not skipping:
+            emit(piece)
+        return skipping
+
     skipping = False
     for chunk in re.split(r"\n\s*\n", body):
         chunk = chunk.strip()
@@ -690,19 +735,7 @@ def from_tex(path, source, first_section=1):
             continue
         lines.append("")
         for piece in re.split(r"(\x02.*?\x02)", chunk, flags=re.S):
-            piece = piece.strip()
-            if piece.startswith("\x02"):
-                h = piece.strip("\x02")
-                if "\x04" in h:
-                    a, t, _ = h.split("\x04")
-                    h = a + restore(text_clean(t, labels, macros, unknown))
-                skipping = bool(
-                    re.search(r"acknowledg", h, re.I)
-                )  # not part of the argument
-                if not skipping:
-                    lines.append(h)
-            elif piece and not skipping:
-                emit(piece)
+            skipping = emit_piece(piece.strip(), skipping)
     return lines, unknown, len(math)
 
 
@@ -721,7 +754,7 @@ def from_text(path, source):
             lines.append(
                 (
                     "# "
-                    if level == "#" and not any(l.startswith("# ") for l in lines)
+                    if level == "#" and not any(line.startswith("# ") for line in lines)
                     else "## "
                 )
                 + t.strip()
@@ -749,7 +782,7 @@ def from_text(path, source):
             )
         math += len(held)
     if source:
-        idx = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
+        idx = next((i + 1 for i, line in enumerate(lines) if line.startswith("# ")), 0)
         lines.insert(idx, "@source " + source)
     return lines, Counter(), math
 
@@ -788,18 +821,18 @@ def main():
     else:
         lines, unknown, nmath = from_text(a.src, a.source)
     out, blank = [], False
-    for l in lines:  # one blank line between paragraphs, none doubled
-        if l == "":
+    for line in lines:  # one blank line between paragraphs, none doubled
+        if line == "":
             blank = True
             continue
         if blank and out:
             out.append("")
         blank = False
-        out.append(l)
+        out.append(line)
     a.out.write_text("\n".join(out) + "\n")
-    n = sum(1 for l in out if l and l[0] not in "#@%")
+    n = sum(1 for line in out if line and line[0] not in "#@%")
     print(
-        f"{a.out.name}: {n} sentences, {sum(l.startswith('## ') for l in out)} headings, {nmath} formulas"
+        f"{a.out.name}: {n} sentences, {sum(line.startswith('## ') for line in out)} headings, {nmath} formulas"
     )
     if unknown:
         print(
