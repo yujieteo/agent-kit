@@ -19,15 +19,19 @@ def main() -> int:
     cmd = a[0] if a else "help"
     if cmd == "install":
         from .install import cmd_install
+
         return cmd_install("--force" in a[1:])
     if cmd == "verify":
         from .install import cmd_verify
+
         return cmd_verify()
     if cmd == "stale":
         from .stale import cmd_stale
+
         return cmd_stale(a[1:])
     if cmd in ("search", "index"):
         from .search import cmd_search
+
         return cmd_search(cmd, a[1:])
     print(USAGE)
     return 0 if cmd in ("help", "-h", "--help") else 2

@@ -44,13 +44,24 @@ class AutoSayTest(unittest.TestCase):
 
     def test_basic_math_constructs(self):
         self.assertEqual(self.say(r"\frac{a + b}{2}"), "a plus b over 2")
-        self.assertEqual(self.say(r"\sqrt{x^2 + y^3}"), "the square root of x squared plus y cubed")
+        self.assertEqual(
+            self.say(r"\sqrt{x^2 + y^3}"), "the square root of x squared plus y cubed"
+        )
         self.assertEqual(self.say(r"x^{-1} + x^n"), "x to the minus 1 plus x to the n")
-        self.assertEqual(self.say(r"x_1 + \hat{x} + \mathbb{Q}"), "x sub 1 plus x hat plus Q")
-        self.assertEqual(self.say(r"\left(f(x) + 2(y) + a(b)\right)"), "f of x, plus 2 times, y, plus a times, b,")
-        self.assertEqual(self.say(r"123 + \alpha \leq \infty"), "123 plus alpha is at most infinity")
+        self.assertEqual(
+            self.say(r"x_1 + \hat{x} + \mathbb{Q}"), "x sub 1 plus x hat plus Q"
+        )
+        self.assertEqual(
+            self.say(r"\left(f(x) + 2(y) + a(b)\right)"),
+            "f of x, plus 2 times, y, plus a times, b,",
+        )
+        self.assertEqual(
+            self.say(r"123 + \alpha \leq \infty"), "123 plus alpha is at most infinity"
+        )
         self.assertEqual(self.say(r"a \\ b"), "a . b")
-        self.assertEqual(self.say(r"\text{hom}(x) \quad \mathrm{(1.2)}"), "hom of x, equation 1.2")
+        self.assertEqual(
+            self.say(r"\text{hom}(x) \quad \mathrm{(1.2)}"), "hom of x, equation 1.2"
+        )
         self.assertEqual(self.say(r"\begin{aligned} x = 1 \end{aligned}"), "x equals 1")
 
     def test_maps_readout_and_over_suffix(self):
@@ -59,12 +70,17 @@ class AutoSayTest(unittest.TestCase):
         self.assertEqual(self.say(r"f: X \to Y"), "f from X to Y")
         self.assertEqual(self.say(r"f := g(x)"), "f is defined as g of x,")
         self.assertEqual(self.say(r"a : b"), "a, b")
-        self.assertEqual(self.say(r"i^* + i_* + V^0 + x^{-1}"), "i upper star plus i lower star plus V 0 plus x inverse")
+        self.assertEqual(
+            self.say(r"i^* + i_* + V^0 + x^{-1}"),
+            "i upper star plus i lower star plus V 0 plus x inverse",
+        )
         self.assertEqual(self.say(r"\lim_{n} x_n"), "the limit over n, x sub n")
         self.assertEqual(self.say(r"\lim x"), "the limit x")
 
     def test_glossary_symbol_and_unknown_tokens(self):
-        sym = build.Entry(r"\mathcal{O}", "sym", [], r"\mathcal{O}", "O", "the ring", [], "g:1")
+        sym = build.Entry(
+            r"\mathcal{O}", "sym", [], r"\mathcal{O}", "O", "the ring", [], "g:1"
+        )
         self.assertEqual(self.say(r"\mathcal{O}(X)", [sym]), "O of X,")
         self.assertIsNone(self.say(r"\frac{1}"))
         self.assertIsNone(self.say(r"\unknowncmd"))
@@ -82,7 +98,16 @@ class ComposeAndHtmlTest(unittest.TestCase):
 
     def test_colourise_respects_font_and_exclusions(self):
         r_sym = build.Entry("R", "sym", [], "R", "R", "a ring", [], "g:1")
-        bb_r = build.Entry(r"\mathbb{R}", "sym", [], r"\mathbb{R}", "the reals", "real numbers", [], "g:2")
+        bb_r = build.Entry(
+            r"\mathbb{R}",
+            "sym",
+            [],
+            r"\mathbb{R}",
+            "the reals",
+            "real numbers",
+            [],
+            "g:2",
+        )
         order = {}
         marked = build.colourise(r"\mathbb{R} + R", [bb_r, r_sym], set(), order)
         self.assertEqual(list(order), [r"\mathbb{R}", "R"])
@@ -107,10 +132,12 @@ class ComposeAndHtmlTest(unittest.TestCase):
             "curve; curves = a one-dimensional space made of points\n"
             "point; points = a single location\n"
             "genus = the number of holes\n"
-            "$X$ \"X\" = a compact space\n"
+            '$X$ "X" = a compact space\n'
         )
         # Adjective before term + noun before inline math + one-off + symbol where-clause.
-        b = build.Beat("prose", "A smooth curve of genus $g$ maps to $X$.", None, "1", "a.beats:1")
+        b = build.Beat(
+            "prose", "A smooth curve of genus $g$ maps to $X$.", None, "1", "a.beats:1"
+        )
         build.compose(b, g, {}, {}, set(), build.Memory(g.memory))
         kinds = [s[0] for s in b.segs]
         self.assertIn("def", kinds)
@@ -145,7 +172,9 @@ class ComposeAndHtmlTest(unittest.TestCase):
             "curve = a space where $x = 0$ holds with a point\n"
             "point = a single location\n"
         )
-        head = build.Beat("head", "1. On $x$ [[Section one on x]]", None, "", "a.beats:1")
+        head = build.Beat(
+            "head", "1. On $x$ [[Section one on x]]", None, "", "a.beats:1"
+        )
         build.compose(head, g, {}, {})
         self.assertEqual(head.head_say, "Section one on x")
         self.assertEqual(head.colour, {})
@@ -158,7 +187,11 @@ class ComposeAndHtmlTest(unittest.TestCase):
         self.assertEqual(len(jobs), 3)  # x, x = 0 inside def, y = 1
 
         def mathref(tex, disp, data=False):
-            return ("data:image/svg+xml;base64,AA" if data else f"file:///{tex}.svg"), (10.0, 8.0, 2.0)
+            return ("data:image/svg+xml;base64,AA" if data else f"file:///{tex}.svg"), (
+                10.0,
+                8.0,
+                2.0,
+            )
 
         meta = {"title": "Doc", "source": "arXiv:0000"}
         html_prose = build.beat_html(b, meta, 1, 3, 0, 0.5, 1, mathref)
@@ -179,8 +212,7 @@ class ComposeAndHtmlTest(unittest.TestCase):
 
     def test_read_beats_directives_context_say_and_memory(self):
         root, g = self.make_glossary(
-            "!memory 10\n"
-            "curve = a one-dimensional space | 1D space\n"
+            "!memory 10\ncurve = a one-dimensional space | 1D space\n"
         )
         (root / "01-ch.say.txt").write_text(r"\alpha + \beta => alpha plus beta" + "\n")
         (root / "01-ch.context.txt").write_text("7 curve => a smooth 1D locus\n")
@@ -221,18 +253,30 @@ class PrepareNumberTest(unittest.TestCase):
             r"\newtheorem*{rem}{Remark}"
         )
         body = (
-            r"\section{Intro}\label{sec:intro}" "\n"
-            r"\subsection{Setup}\label{sec:setup}" "\n"
-            r"\begin{thm}\label{t:1}Claim.\end{thm}" "\n"
-            r"\begin{lem}\label{l:1}Helper.\end{lem}" "\n"
-            r"\begin{rem}Unnumbered.\end{rem}" "\n"
-            r"\begin{equation}\label{e:1}a=b\end{equation}" "\n"
-            r"\begin{align}\label{e:2}\substack{a\\b}=c\\\nonumber d=e\\\label{e:3}f=g\\\end{align}" "\n"
-            r"\begin{enumerate}[(i)]\item\label{i:1}First\item[custom]Second\end{enumerate}" "\n"
-            r"\begin{figure}\label{fig:1}pic\end{figure}" "\n"
-            r"\appendix" "\n"
-            r"\section{Extra}\label{sec:app}" "\n"
-            r"\section*{Starred}" "\n"
+            r"\section{Intro}\label{sec:intro}"
+            "\n"
+            r"\subsection{Setup}\label{sec:setup}"
+            "\n"
+            r"\begin{thm}\label{t:1}Claim.\end{thm}"
+            "\n"
+            r"\begin{lem}\label{l:1}Helper.\end{lem}"
+            "\n"
+            r"\begin{rem}Unnumbered.\end{rem}"
+            "\n"
+            r"\begin{equation}\label{e:1}a=b\end{equation}"
+            "\n"
+            r"\begin{align}\label{e:2}\substack{a\\b}=c\\\nonumber d=e\\\label{e:3}f=g\\\end{align}"
+            "\n"
+            r"\begin{enumerate}[(i)]\item\label{i:1}First\item[custom]Second\end{enumerate}"
+            "\n"
+            r"\begin{figure}\label{fig:1}pic\end{figure}"
+            "\n"
+            r"\appendix"
+            "\n"
+            r"\section{Extra}\label{sec:app}"
+            "\n"
+            r"\section*{Starred}"
+            "\n"
         )
         out, labels = prepare.number(body, pre, first_section=1)
         self.assertEqual(labels["sec:intro"], "1")

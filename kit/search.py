@@ -13,12 +13,14 @@ from .common import HOME, cache_dir, claude_dir, say
 
 CACHE = cache_dir()
 DB = CACHE / "sessions.db"
-STOP = set("""a about above after again against all am an and any are as at be because been before
+STOP = set(
+    """a about above after again against all am an and any are as at be because been before
 being below between both but by can did do does doing down during each few for from further had has
 have having he her here hers him his how i if in into is it its itself just me more most my no nor not
 now of off on once only or other our out over own same she should so some such than that the their
 them then there these they this those through to too under until up very was we were what when where
-which while who whom why will with you your yours one also the via per use used""".split())
+which while who whom why will with you your yours one also the via per use used""".split()
+)
 
 
 def text_of(content) -> str:
@@ -32,9 +34,15 @@ def text_of(content) -> str:
         if t in ("text", "input_text", "output_text"):
             out.append(b.get("text", ""))
         elif t == "tool_use":
-            out.append(f"[{b.get('name')}] " + json.dumps(b.get("input", {}), ensure_ascii=False))
+            out.append(
+                f"[{b.get('name')}] "
+                + json.dumps(b.get("input", {}), ensure_ascii=False)
+            )
         elif t == "toolCall":
-            out.append(f"[{b.get('name')}] " + json.dumps(b.get("arguments", {}), ensure_ascii=False))
+            out.append(
+                f"[{b.get('name')}] "
+                + json.dumps(b.get("arguments", {}), ensure_ascii=False)
+            )
     return "\n".join(x for x in out if x)
 
 
@@ -61,7 +69,9 @@ def claude_file(f: Path, sid: str, kind: str):
 
 
 def pi_rows():
-    root = Path(os.environ.get("PI_CODING_AGENT_DIR") or HOME / ".pi/agent") / "sessions"
+    root = (
+        Path(os.environ.get("PI_CODING_AGENT_DIR") or HOME / ".pi/agent") / "sessions"
+    )
     for f in root.rglob("*.jsonl") if root.is_dir() else []:
         sid = f.stem
         with f.open(errors="replace") as fh:
@@ -73,7 +83,10 @@ def pi_rows():
                 if d.get("type") == "session":
                     sid = d.get("id", sid)
                 m = d.get("message") or {}
-                if d.get("type") == "message" and m.get("role") in ("user", "assistant"):
+                if d.get("type") == "message" and m.get("role") in (
+                    "user",
+                    "assistant",
+                ):
                     t = text_of(m.get("content"))
                     if t.strip():
                         yield sid, "pi", "", d.get("timestamp", ""), m["role"], t
@@ -84,8 +97,10 @@ def build_index(path: Path = DB) -> Counter:
     new = path.with_suffix(".new")
     new.unlink(missing_ok=True)
     db = sqlite3.connect(new)
-    db.execute("create virtual table rows using fts5(sid unindexed, kind unindexed, place unindexed, "
-               "ts unindexed, role unindexed, body, tokenize='unicode61 remove_diacritics 2')")
+    db.execute(
+        "create virtual table rows using fts5(sid unindexed, kind unindexed, place unindexed, "
+        "ts unindexed, role unindexed, body, tokenize='unicode61 remove_diacritics 2')"
+    )
     n: Counter = Counter()
     for src in (claude_rows(), pi_rows()):
         batch = []
@@ -104,7 +119,11 @@ def build_index(path: Path = DB) -> Counter:
 
 
 def words(text: str) -> list[str]:
-    return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and w not in STOP]
+    return [
+        w
+        for w in re.findall(r"[a-z0-9]+", text.lower())
+        if len(w) > 2 and w not in STOP
+    ]
 
 
 def make_query(db: sqlite3.Connection, text: str, terms: int = 40) -> str:
@@ -119,8 +138,15 @@ def make_query(db: sqlite3.Connection, text: str, terms: int = 40) -> str:
     return " OR ".join(f'"{w}"' for w in picked)
 
 
-def rank(db: sqlite3.Connection, text: str, exclude: set[str] = frozenset(), limit: int = 20,
-         before: str = "9999", best: int = 1, terms: int = 40):
+def rank(
+    db: sqlite3.Connection,
+    text: str,
+    exclude: set[str] = frozenset(),
+    limit: int = 20,
+    before: str = "9999",
+    best: int = 1,
+    terms: int = 40,
+):
     """Sessions by the BM25 score of their best row (or the sum of their best `best` rows)."""
     q = make_query(db, text, terms)
     if not q:
@@ -128,8 +154,10 @@ def rank(db: sqlite3.Connection, text: str, exclude: set[str] = frozenset(), lim
     rows: dict[str, list[float]] = {}
     info: dict[str, tuple[str, str]] = {}
     for sid, kind, place, score in db.execute(
-            "select sid, kind, place, bm25(rows) from rows where rows match ? and ts < ? "
-            "order by bm25(rows) limit 3000", (q, before)):
+        "select sid, kind, place, bm25(rows) from rows where rows match ? and ts < ? "
+        "order by bm25(rows) limit 3000",
+        (q, before),
+    ):
         if sid in exclude:
             continue
         rows.setdefault(sid, []).append(score)
@@ -152,7 +180,10 @@ def cmd_search(cmd: str, args: list[str]) -> int:
         i += 1
     if cmd == "index" or "--reindex" in args or not DB.exists():
         n = build_index()
-        say(f"indexed {sum(n.values())} rows: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items())))
+        say(
+            f"indexed {sum(n.values())} rows: "
+            + ", ".join(f"{k} {v}" for k, v in sorted(n.items()))
+        )
         if cmd == "index":
             return 0
     db = sqlite3.connect(DB)

@@ -4,7 +4,10 @@ Run by build.py as `uv run --with ptts python tts_phonon.py JOBS.json VOICE`, se
 JOBS.json is a list of {"out": wav path, "text": sentence}. One thread per process is the fastest
 layout: the model runs about 30 times faster than real time per core, and the processes scale.
 """
-import json, os, sys
+
+import json
+import os
+import sys
 
 import ptts
 

@@ -18,7 +18,12 @@ def _tree_files(root: Path, base: Path) -> dict[str, Path]:
         d = base / s
         if d.is_dir():
             for f in sorted(d.rglob("*")):
-                if f.is_file() and f.name != ".DS_Store" and "__pycache__" not in f.parts and f.suffix != ".pyc":
+                if (
+                    f.is_file()
+                    and f.name != ".DS_Store"
+                    and "__pycache__" not in f.parts
+                    and f.suffix != ".pyc"
+                ):
                     out[f"{f.relative_to(root)}"] = f
         else:
             out[f"skills/{s}/SKILL.md"] = d / "SKILL.md"
