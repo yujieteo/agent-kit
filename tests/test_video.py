@@ -1,9 +1,16 @@
 """Characterization tests for definition-embedded-videos scripts (build.py and prepare.py)."""
 
+import contextlib
 import importlib.util
+import io
+import json
+import subprocess
 import tempfile
+import types
 import unittest
+import wave
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = (
     Path(__file__).resolve().parent.parent
@@ -299,6 +306,362 @@ class PrepareNumberTest(unittest.TestCase):
     def test_brace_handles_escapes_and_nesting(self):
         self.assertEqual(prepare.brace(r"{a \{b\} {c}} tail", 0), (r"a \{b\} {c}", 13))
         self.assertEqual(prepare.brace("{unclosed", 0), ("unclosed", 9))
+
+
+def _write_pcm_wav(path, frames, rate=24000, channels=1, sampwidth=2):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(sampwidth)
+        w.setframerate(rate)
+        w.writeframes(b"\0\0" * frames * channels)
+
+
+class BuildChapterTest(unittest.TestCase):
+    def make_work(self, glossary_text, beats_name, beats_text):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name)
+        gpath = work / "glossary.txt"
+        gpath.write_text(glossary_text)
+        bpath = work / beats_name
+        bpath.write_text(beats_text)
+        return work, bpath, build.Glossary(gpath)
+
+    def make_args(self, **overrides):
+        base = {
+            "lint": False,
+            "formulas": False,
+            "narration": False,
+            "context_todo": False,
+            "engine": "say",
+            "voice": "Samantha",
+            "motion": "full",
+            "jobs": 2,
+        }
+        base.update(overrides)
+        return types.SimpleNamespace(**base)
+
+    def test_lint_mode_narration_context_todo_warnings_and_formulas(self):
+        work, bpath, g = self.make_work(
+            "!memory 0\n"
+            "alpha = a first symbol\n"
+            "beta = a second symbol\n"
+            "gamma = a third symbol\n"
+            "delta = a fourth symbol\n"
+            "epsilon = a fifth symbol\n",
+            "01-demo.beats",
+            "# Demo Title\n"
+            "@authors Alice\n"
+            "## 1. Section\n"
+            "See alpha beta gamma delta epsilon $x + 1$.\n",
+        )
+        # Line 4 overrides alpha with a vague and overlong (>30 words) meaning.
+        overlong = "a kind of " + " ".join(["word"] * 32)
+        (work / "01-demo.context.txt").write_text(f"4 alpha => {overlong}\n")
+        # Stale say.todo.txt must be cleaned up when no unsaid formulas remain.
+        stale_todo = work / "01-demo.say.todo.txt"
+        stale_todo.write_text("stale\n")
+
+        seen_math = {}
+
+        def fake_build_math(jobs, mdir, pre, n):
+            seen_math["jobs"] = jobs
+            return {k: (10.0, 8.0, 2.0) for k in jobs}, len(jobs)
+
+        buf = io.StringIO()
+        args = self.make_args(
+            lint=True, narration=True, context_todo=True, formulas=True
+        )
+        with (
+            mock.patch.object(build, "build_math", side_effect=fake_build_math),
+            contextlib.redirect_stdout(buf),
+        ):
+            build.build_chapter(bpath, g, args, work)
+
+        out = buf.getvalue()
+        self.assertFalse(stale_todo.exists())
+        self.assertTrue((work / ".cache" / "CACHEDIR.TAG").exists())
+        self.assertEqual(len(seen_math["jobs"]), 1)
+        self.assertIn("The limit for a first meaning is 30.", out)
+        self.assertIn("'kind of' is a sign of a loose description.", out)
+        self.assertIn("still have more than 4 terms", out)
+        self.assertIn("formulas compile", out)
+
+        ctodo = work / "01-demo.context.todo.txt"
+        self.assertTrue(ctodo.exists())
+        ctodo_text = ctodo.read_text()
+        self.assertIn("4 beta => ", ctodo_text)
+        self.assertNotIn("4 alpha => ", ctodo_text)
+
+        narr = (work / "01-demo.narration.txt").read_text()
+        self.assertIn("[4] ", narr)
+
+        # When all due entries are overridden, --context-todo removes an existing .context.todo.txt.
+        (work / "01-demo.context.txt").write_text(
+            "4 alpha => first\n"
+            "4 beta => second\n"
+            "4 gamma => third\n"
+            "4 delta => fourth\n"
+            "4 epsilon => fifth\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            build.build_chapter(
+                bpath, g, self.make_args(lint=True, context_todo=True), work
+            )
+        self.assertFalse(ctodo.exists())
+
+    def test_problems_and_unsaid_formulas_fail_in_lint_and_build(self):
+        work, bpath, g = self.make_work(
+            "curve = a one-dimensional space\n",
+            "01-bad.beats",
+            "# Bad\nTake $\\frac{1}$ and <missing>.\n",
+        )
+        buf = io.StringIO()
+        with (
+            contextlib.redirect_stdout(buf),
+            self.assertRaises(SystemExit) as cm_lint,
+        ):
+            build.build_chapter(bpath, g, self.make_args(lint=True), work)
+        self.assertIn("01-bad.beats is not ready to build", str(cm_lint.exception))
+        self.assertTrue((work / "01-bad.say.todo.txt").exists())
+        self.assertIn(r"\frac{1} => ", (work / "01-bad.say.todo.txt").read_text())
+        self.assertIn("need a spoken form", buf.getvalue())
+        self.assertIn("<missing>", buf.getvalue())
+
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit) as cm_build,
+        ):
+            build.build_chapter(bpath, g, self.make_args(lint=False), work)
+        self.assertIn("fix the beats above", str(cm_build.exception))
+
+    def test_full_build_pipeline_outputs_and_mux_commands(self):
+        work, bpath, g = self.make_work(
+            "!depth 2\n"
+            "!memory 0\n"
+            "curve = a space made of points\n"
+            "point; points = a single location\n"
+            "alpha = a first symbol\n"
+            "beta = a second symbol\n"
+            "gamma = a third symbol\n"
+            "delta = a fourth symbol\n"
+            "epsilon = a fifth symbol\n",
+            "01-full.beats",
+            "# Demo = Title; One\n"
+            "@authors Alice\n"
+            "@source Test\n"
+            "## 1. Intro\n"
+            "A curve satisfies $x + 1 = 2$.\n"
+            "Here alpha and beta meet gamma, while delta and epsilon stay apart.\n",
+        )
+        (work / "preamble.tex").write_text("% empty preamble\n")
+
+        def fake_build_audio(jobs, adir, args, njobs):
+            # Make the first audio clip > HOLD (8.0s) so .ffconcat splits its hold.
+            for idx, h in enumerate(jobs):
+                _write_pcm_wav(adir / f"{h}.wav", frames=24000 * (9 if idx == 0 else 1))
+            return len(jobs)
+
+        def fake_build_math(jobs, mdir, pre, njobs):
+            mdir.mkdir(parents=True, exist_ok=True)
+            for k in jobs:
+                (mdir / f"{k}.svg").write_bytes(b"<svg></svg>")
+            return {k: (12.0, 8.0, 2.0) for k in jobs}, len(jobs)
+
+        cmds = []
+
+        def fake_run(cmd, **kwargs):
+            cmds.append(cmd)
+            if cmd[0] == "bun":
+                payload = json.loads(Path(cmd[2]).read_text())
+                fdir = Path(cmd[3])
+                self.assertTrue(len(payload) > 0)
+                for item in payload:
+                    (fdir / f"{item['id']}.png").write_bytes(b"png")
+                return subprocess.CompletedProcess(cmd, 0)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(build, "build_audio", side_effect=fake_build_audio),
+            mock.patch.object(build, "build_math", side_effect=fake_build_math),
+            mock.patch.object(build.subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(buf),
+        ):
+            build.build_chapter(
+                bpath, g, self.make_args(lint=False, motion="full"), work
+            )
+
+        cache, out = work / ".cache", work / "out"
+        self.assertTrue((cache / "CACHEDIR.TAG").exists())
+        self.assertFalse((cache / "01-full.wav").exists())
+        self.assertEqual(list(cache.glob("frames-*.json")), [])
+
+        ffconcat = (cache / "01-full.ffconcat").read_text().splitlines()
+        self.assertEqual(ffconcat[0], "ffconcat version 1.0")
+        self.assertIn("duration 8.0000", ffconcat)
+        self.assertTrue(ffconcat[-1].startswith("file "))
+
+        srt = (out / "01-full.srt").read_text()
+        self.assertIn("1\n00:00:", srt)
+        self.assertIn(" --> ", srt)
+
+        ffmeta = (cache / "01-full.ffmeta").read_text()
+        self.assertIn(";FFMETADATA1", ffmeta)
+        self.assertIn(r"title=Demo \= Title\; One", ffmeta)
+        self.assertIn("artist=Alice", ffmeta)
+        self.assertIn("title=Start", ffmeta)
+        self.assertIn("title=1. Intro", ffmeta)
+
+        self.assertEqual([c[0] for c in cmds], ["bun", "ffmpeg", "ffmpeg"])
+        self.assertTrue(cmds[1][-1].endswith("01-full.mp4"))
+        self.assertTrue(cmds[2][-1].endswith("01-full.m4a"))
+        summary = buf.getvalue()
+        self.assertIn("01-full.mp4:", summary)
+        self.assertIn("real time", summary)
+
+    def test_build_chapter_rejects_bad_wav_and_renderer_failure(self):
+        work, bpath, g = self.make_work("", "01-err.beats", "# Err\nHello world.\n")
+
+        def bad_audio(jobs, adir, args, njobs):
+            for h in jobs:
+                _write_pcm_wav(adir / f"{h}.wav", frames=1600, rate=16000)
+            return len(jobs)
+
+        with (
+            mock.patch.object(build, "build_audio", side_effect=bad_audio),
+            mock.patch.object(build, "build_math", return_value=({}, 0)),
+            self.assertRaises(SystemExit) as cm_wav,
+        ):
+            build.build_chapter(bpath, g, self.make_args(lint=False), work)
+        self.assertIn("unexpected audio format", str(cm_wav.exception))
+
+        def good_audio(jobs, adir, args, njobs):
+            for h in jobs:
+                _write_pcm_wav(adir / f"{h}.wav", frames=2400, rate=24000)
+            return len(jobs)
+
+        with (
+            mock.patch.object(build, "build_audio", side_effect=good_audio),
+            mock.patch.object(build, "build_math", return_value=({}, 0)),
+            mock.patch.object(
+                build.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["bun"], 1),
+            ),
+            self.assertRaises(SystemExit) as cm_bun,
+        ):
+            build.build_chapter(bpath, g, self.make_args(lint=False), work)
+        self.assertIn("the frame renderer failed", str(cm_bun.exception))
+
+
+class PrepareFromTexTest(unittest.TestCase):
+    def test_from_tex_full_document_pipeline(self):
+        tex = (
+            r"\documentclass{article}"
+            "\n"
+            r"\newcommand{\ie}{\emph{i.e.}}"
+            "\n"
+            r"\newcommand{\RR}{\mathbb{R}}"
+            "\n"
+            r"\newtheorem{thm}{Theorem}[section]"
+            "\n"
+            r"\iffalse Ignored block. \fi"
+            "\n"
+            r"\title{On $K$-theory\thanks{Grant}}"
+            "\n"
+            r"\author{Alice\thanks{T} \\ Univ A}"
+            "\n"
+            r"\author{Bob \and Carol, Dave}"
+            "\n"
+            r"\begin{document}"
+            "\n"
+            r"\begin{abstract}"
+            "\n"
+            r"We study $K$-theory and $C^*$-algebras."
+            "\n"
+            r"\end{abstract}"
+            "\n"
+            r"\section{About $x$}\label{s:1}"
+            "\n"
+            r"\addcontentsline{toc}{section}{About}"
+            "\n"
+            r"\paragraph{Note.} First sentence\footnote{Footnote via \ie\ Theorem~\ref{t:1}.}. "
+            r"Second sentence with \(z = 3\) and \mysterycmd{kept}."
+            "\n"
+            r"\begin{thm}[Main]\label{t:1}"
+            "\n"
+            r"We have \[y = 2\] and \begin{align} a &= b \\ c &= d \end{align} plus $$w = 4$$."
+            "\n"
+            r"\end{thm}"
+            "\n"
+            r"\begin{proof}[Sketch]"
+            "\n"
+            r"\begin{enumerate}[(a)]"
+            "\n"
+            r"\item First step."
+            "\n"
+            r"\item Second step."
+            "\n"
+            r"\end{enumerate}"
+            "\n"
+            r"\end{proof}"
+            "\n"
+            r"\begin{figure}diagram\end{figure}"
+            "\n"
+            r"\section*{Acknowledgements}"
+            "\n"
+            r"Thanks to everyone."
+            "\n"
+            r"\section{After}"
+            "\n"
+            r"Final remark about $x + 1$."
+            "\n"
+            r"\begin{thebibliography}{9}"
+            "\n"
+            r"\bibitem{a} Ref."
+            "\n"
+            r"\end{thebibliography}"
+            "\n"
+            r"\end{document}"
+            "\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "paper.tex"
+            p.write_text(tex)
+            lines, unknown, nmath = prepare.from_tex(
+                p, source="arXiv:0000.0000", first_section=1
+            )
+
+        self.assertEqual(lines[0], "# On $K$-theory")
+        self.assertEqual(lines[1], "@authors Alice, Bob, Carol and Dave")
+        self.assertEqual(lines[2], "@source arXiv:0000.0000")
+        joined = "\n".join(lines)
+        self.assertIn("## Abstract", lines)
+        self.assertIn("We study K-theory and C*-algebras.", lines)
+        self.assertIn("## 1 About $x$", lines)
+        self.assertIn("Note.", lines)
+        self.assertIn("First sentence.", lines)
+        # Footnote is emitted right after its sentence, expanding \ie and \ref{t:1}.
+        idx_first = lines.index("First sentence.")
+        self.assertEqual(lines[idx_first + 1], "Footnote via i.e. Theorem 1.1.")
+        self.assertIn("Second sentence with $z = 3$ and kept.", lines)
+        self.assertIn("Theorem 1.1 (Main).", joined)
+        self.assertIn("$$y = 2$$", joined)
+        self.assertIn(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$", joined)
+        self.assertIn("$$w = 4$$", joined)
+        self.assertIn("Sketch.", joined)
+        self.assertIn("(a) First step.", lines)
+        self.assertIn("(b) Second step.", lines)
+        self.assertIn("% [figure omitted here]", lines)
+        # Acknowledgements skipped; subsequent section restored; bibliography excluded.
+        self.assertNotIn("Thanks to everyone.", joined)
+        self.assertIn("## 2 After", lines)
+        self.assertIn("Final remark about $x + 1$.", lines)
+        self.assertNotIn("Ref.", joined)
+        self.assertEqual(unknown["mysterycmd"], 1)
+        self.assertEqual(nmath, 8)
 
 
 if __name__ == "__main__":
