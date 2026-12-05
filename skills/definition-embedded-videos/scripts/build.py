@@ -1834,13 +1834,7 @@ def ensure_cache_tag(cache):
         )
 
 
-def build_chapter(path, G, a, work):
-    t_start = time.time()
-    cache, out = work / ".cache", work / "out"
-    out.mkdir(exist_ok=True)
-    meta, beats = read_beats(path, G)
-    meta["_work"] = path.parent
-    problems = [(b.src, p) for b in beats for p in b.problems]
+def _write_say_todo(work, path, beats):
     unsaid = list(dict.fromkeys(t for b in beats for t in b.unsaid))
     todo = work / (path.stem + ".say.todo.txt")
     if unsaid:
@@ -1853,53 +1847,49 @@ def build_chapter(path, G, a, work):
         )
     elif todo.exists():
         todo.unlink()
-    for src, p in problems:
-        if "has no [[spoken form]]" not in p:
-            print(f"  {src}: {p}")
+
+
+def _write_context_todo(work, path, beats):
     due = [(b, e, lvl) for b in beats for e, lvl in b.todo]
     ctodo = work / (path.stem + ".context.todo.txt")
-    if a.context_todo and due:
-        out_l = [
-            "# Optional per-sentence overrides not yet in "
-            + path.stem
-            + ".context.txt.",
-            "# After ' => ' write a tailored meaning for that sentence:",
-            f"#   first:    aim for {FIRST_WORDS} words or fewer",
-            f"#   reminder: aim for {AGAIN_WORDS} words or fewer",
-            "# Move the lines you want to override into " + path.stem + ".context.txt.",
+    if not due:
+        if ctodo.exists():
+            ctodo.unlink()
+        return
+    out_l = [
+        "# Optional per-sentence overrides not yet in " + path.stem + ".context.txt.",
+        "# After ' => ' write a tailored meaning for that sentence:",
+        f"#   first:    aim for {FIRST_WORDS} words or fewer",
+        f"#   reminder: aim for {AGAIN_WORDS} words or fewer",
+        "# Move the lines you want to override into " + path.stem + ".context.txt.",
+        "",
+    ]
+    for b, e, lvl in due:
+        n = b.src.rsplit(":", 1)[1]
+        out_l += [
+            f"# {n} ({'first' if lvl == 'full' else 'reminder'}): {b.raw}",
+            f"#   definition: {e.defn}",
+            f"{n} {e.key} => ",
             "",
         ]
-        for b, e, lvl in due:
-            n = b.src.rsplit(":", 1)[1]
-            out_l += [
-                f"# {n} ({'first' if lvl == 'full' else 'reminder'}): {b.raw}",
-                f"#   definition: {e.defn}",
-                f"{n} {e.key} => ",
-                "",
-            ]
-        ctodo.write_text("\n".join(out_l))
-        print(
-            f"  {path.name}: wrote {len(due)} optional override entries to {ctodo.name}"
-        )
-    elif a.context_todo and ctodo.exists():
-        ctodo.unlink()
-    for b in beats:
-        for e, lvl, text in b.used:
-            cap, n = (
-                (FIRST_WORDS if lvl == "full" else AGAIN_WORDS),
-                len(def_say(text, "x x x").split()),
+    ctodo.write_text("\n".join(out_l))
+    print(f"  {path.name}: wrote {len(due)} optional override entries to {ctodo.name}")
+
+
+def _warn_beat_quality(path, beats):
+    for b, e, lvl, text in [(b, e, lvl, t) for b in beats for e, lvl, t in b.used]:
+        cap = FIRST_WORDS if lvl == "full" else AGAIN_WORDS
+        n = len(def_say(text, "x x x").split())
+        where_ = f"{path.stem}.context.txt, line {b.src.rsplit(':', 1)[1]} ({e.key})"
+        if n > cap:
+            print(
+                f"  warning: {where_}: {n} words. The limit for a {'first meaning' if lvl == 'full' else 'reminder'} is {cap}."
             )
-            where_ = (
-                f"{path.stem}.context.txt, line {b.src.rsplit(':', 1)[1]} ({e.key})"
+        vague = VAGUE.search(def_plain(text))
+        if vague:
+            print(
+                f"  warning: {where_}: '{vague.group(0)}' is a sign of a loose description."
             )
-            if n > cap:
-                print(
-                    f"  warning: {where_}: {n} words. The limit for a {'first meaning' if lvl == 'full' else 'reminder'} is {cap}."
-                )
-            if VAGUE.search(def_plain(text)):
-                print(
-                    f"  warning: {where_}: '{VAGUE.search(def_plain(text)).group(0)}' is a sign of a loose description."
-                )
     crowded = [
         (len(b.colour), b.src)
         for b in beats
@@ -1915,54 +1905,49 @@ def build_chapter(path, G, a, work):
             f"{sum(n > HARD_TERMS for n, _ in crowded)} have more than {HARD_TERMS} and repeat colours. "
             f"Break those lines by hand. Worst lines: {worst}"
         )
-    failed = bool(problems)
-    if failed and not a.lint:
-        die("fix the beats above")
-    if a.lint:
-        nt = sum(len(b.colour) for b in beats if b.kind != "more")
-        nk = sum(b.known for b in beats)
-        nh = sum(len(b.more) for b in beats)
-        words = sum(len(spoken(b)[0].split()) for b in beats)
-        print(
-            f"  {path.name}: {len(beats)} beats, {nt} definitions and reminders in the sentences, {nk} terms left alone "
-            f"because the listener knows them, {nh} meanings of words inside definitions, "
-            f"{words} spoken words (about {words / 165:.0f} min)"
-        )
-        if a.narration:  # what the voice will say, one beat per paragraph
-            (work / f"{path.stem}.narration.txt").write_text(
-                "\n\n".join(
-                    f"[{(b.src or ':').rsplit(':', 1)[-1]}] {for_voice(spoken(b)[0], G)}"
-                    for b in beats
-                )
-                + "\n"
-            )
-        if a.formulas:
-            ensure_cache_tag(cache)
-            pre = preamble(work, path)
-            mj = math_jobs(beats, pre)
-            build_math(mj, cache / "math", pre, a.jobs)
-            print(f"  {path.name}: {len(mj)} formulas compile")
-        if failed:
-            die(f"{path.name} is not ready to build: see the lines above")
-        return
 
-    ensure_cache_tag(cache)
-    # voice
-    said = [spoken(b) for b in beats]
-    ah = [sha(a.engine, a.voice, for_voice(s, G)) for s, _ in said]
-    t0 = time.time()
-    n_tts = build_audio(
-        {h: for_voice(s, G) for h, (s, _) in zip(ah, said)}, cache / "audio", a, a.jobs
+
+def _report_chapter_checks(path, beats, a, work):
+    problems = [(b.src, p) for b in beats for p in b.problems]
+    _write_say_todo(work, path, beats)
+    for src, p in problems:
+        if "has no [[spoken form]]" not in p:
+            print(f"  {src}: {p}")
+    if a.context_todo:
+        _write_context_todo(work, path, beats)
+    _warn_beat_quality(path, beats)
+    return bool(problems)
+
+
+def _run_lint_mode(path, beats, G, a, work, cache, failed):
+    nt = sum(len(b.colour) for b in beats if b.kind != "more")
+    nk = sum(b.known for b in beats)
+    nh = sum(len(b.more) for b in beats)
+    words = sum(len(spoken(b)[0].split()) for b in beats)
+    print(
+        f"  {path.name}: {len(beats)} beats, {nt} definitions and reminders in the sentences, {nk} terms left alone "
+        f"because the listener knows them, {nh} meanings of words inside definitions, "
+        f"{words} spoken words (about {words / 165:.0f} min)"
     )
-    t_tts = time.time() - t0
+    if a.narration:  # what the voice will say, one beat per paragraph
+        (work / f"{path.stem}.narration.txt").write_text(
+            "\n\n".join(
+                f"[{(b.src or ':').rsplit(':', 1)[-1]}] {for_voice(spoken(b)[0], G)}"
+                for b in beats
+            )
+            + "\n"
+        )
+    if a.formulas:
+        ensure_cache_tag(cache)
+        pre = preamble(work, path)
+        mj = math_jobs(beats, pre)
+        build_math(mj, cache / "math", pre, a.jobs)
+        print(f"  {path.name}: {len(mj)} formulas compile")
+    if failed:
+        die(f"{path.name} is not ready to build: see the lines above")
 
-    # formulas
-    pre = preamble(work, path)
-    mjobs = math_jobs(beats, pre)
-    t0 = time.time()
-    dims, n_math = build_math(mjobs, cache / "math", pre, a.jobs)
-    t_math = time.time() - t0
 
+def _make_mathref(cache, pre, dims):
     inline_svg = {}
 
     def mathref(tex, disp, data=False):
@@ -1978,38 +1963,48 @@ def build_chapter(path, G, a, work):
             )
         return inline_svg[k], dims[k]
 
-    # timeline: (start time, frame html)
-    rate = 24000
+    return mathref
+
+
+def _beat_gap(beats, i):
+    lead, tail = GAP[beats[i].kind]
+    if i + 1 < len(beats) and beats[i + 1].kind == "more":
+        tail = 0.3  # its words come next
+    elif i + 1 < len(beats) and beats[i + 1].cont and beats[i].kind != "more":
+        tail = 0.15  # the next beat is the rest of the same sentence
+    return lead, tail
+
+
+def _read_pcm(wav_path, rate):
+    with wave.open(str(wav_path)) as w:
+        if w.getframerate() != rate or w.getnchannels() != 1 or w.getsampwidth() != 2:
+            die(f"unexpected audio format in {wav_path.name}")
+        return w.readframes(w.getnframes())
+
+
+def _assemble_timeline(
+    beats, said, audio_hashes, cache, meta, motion, mathref, rate=24000
+):
     tl, t, pcm, srt, chapters = [], 0.0, [], [], []
-    for i, (b, (text, starts), h) in enumerate(zip(beats, said, ah)):
-        lead, tail = GAP[b.kind]
-        if i + 1 < len(beats) and beats[i + 1].kind == "more":
-            tail = 0.3  # its words come next
-        elif i + 1 < len(beats) and beats[i + 1].cont and b.kind != "more":
-            tail = 0.15  # the next beat is the rest of the same sentence
-        with wave.open(str(cache / "audio" / f"{h}.wav")) as w:
-            if (
-                w.getframerate() != rate
-                or w.getnchannels() != 1
-                or w.getsampwidth() != 2
-            ):
-                die(f"unexpected audio format in {h}.wav")
-            data = w.readframes(w.getnframes())
+    for i, (b, (text, starts), h) in enumerate(zip(beats, said, audio_hashes)):
+        lead, tail = _beat_gap(beats, i)
+        data = _read_pcm(cache / "audio" / f"{h}.wav", rate)
         dur = len(data) / 2 / rate
         pcm += [b"\0\0" * int(lead * rate), data, b"\0\0" * int(tail * rate)]
         t_voice, t_end = t + lead, t + lead + dur + tail
         if b.kind in ("head", "title"):
             chapters.append((t, b.section if b.kind == "head" else "Start"))
 
-        def fr(lit, part=0, enter=1):
+        def fr(lit, part=0, enter=1, b=b, i=i):
             return beat_html(b, meta, i, len(beats), lit, part, enter, mathref)
 
-        tl += beat_timeline(t, t_voice, t_end, dur, starts, a.motion, fr)
+        tl += beat_timeline(t, t_voice, t_end, dur, starts, motion, fr)
         srt += cues(text, t_voice, t_voice + dur)
         t = t_end
-    total = t
+    return tl, pcm, srt, chapters, t
 
-    # frames
+
+def _render_frames(tl, cache, jobs):
     frames = {}
     for _, h_ in tl:
         frames.setdefault(sha(h_), h_)
@@ -2031,24 +2026,17 @@ def build_chapter(path, G, a, work):
                 str(jf),
                 str(fdir),
                 str(HERE / "frame.html"),
-                str(min(a.jobs, 6)),
+                str(min(jobs, 6)),
             ]
         )
         if r.returncode:
             die("the frame renderer failed")
         jf.unlink()
-    t_frames = time.time() - t0
+    return frames, len(todo), time.time() - t0
 
-    # mux
-    stem = path.stem
-    wav = cache / f"{stem}.wav"
-    with wave.open(str(wav), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(b"".join(pcm))
-    lines, n_enc = ["ffconcat version 1.0"], 0
-    last_f = None
+
+def _write_ffconcat(path, tl, fdir, total):
+    lines, n_enc, last_f = ["ffconcat version 1.0"], 0, None
     for j, (at, h_) in enumerate(tl):
         end = tl[j + 1][0] if j + 1 < len(tl) else total
         last_f = fdir / f"{sha(h_)}.png"
@@ -2059,13 +2047,20 @@ def build_chapter(path, G, a, work):
             n_enc += 1
     if last_f is not None:
         lines.append(f"file {ffconcat_quote(last_f)}")
-    (cache / f"{stem}.ffconcat").write_text("\n".join(lines) + "\n")
-    (out / f"{stem}.srt").write_text(
+    path.write_text("\n".join(lines) + "\n")
+    return n_enc
+
+
+def _write_srt(path, srt):
+    path.write_text(
         "".join(
             f"{n}\n{srt_time(s)} --> {srt_time(e)}\n{c}\n\n"
             for n, (s, e, c) in enumerate(srt, 1)
         )
     )
+
+
+def _write_ffmeta(path, meta, chapters, total):
     ffm = [
         ";FFMETADATA1",
         f"title={ffmeta_escape(meta['title'])}",
@@ -2080,7 +2075,22 @@ def build_chapter(path, G, a, work):
             f"END={int(end * 1000)}",
             "title=" + ffmeta_escape(name),
         ]
-    (cache / f"{stem}.ffmeta").write_text("\n".join(ffm) + "\n")
+    path.write_text("\n".join(ffm) + "\n")
+
+
+def _mux_chapter(stem, cache, out, pcm, tl, srt, chapters, meta, total, rate=24000):
+    wav = cache / f"{stem}.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(pcm))
+    ffconcat = cache / f"{stem}.ffconcat"
+    srt_path = out / f"{stem}.srt"
+    ffmeta = cache / f"{stem}.ffmeta"
+    n_enc = _write_ffconcat(ffconcat, tl, cache / "frames", total)
+    _write_srt(srt_path, srt)
+    _write_ffmeta(ffmeta, meta, chapters, total)
     mp4 = out / f"{stem}.mp4"
     t0 = time.time()
     subprocess.run(
@@ -2094,13 +2104,13 @@ def build_chapter(path, G, a, work):
             "-safe",
             "0",
             "-i",
-            str(cache / f"{stem}.ffconcat"),
+            str(ffconcat),
             "-i",
             str(wav),
             "-i",
-            str(out / f"{stem}.srt"),
+            str(srt_path),
             "-i",
-            str(cache / f"{stem}.ffmeta"),
+            str(ffmeta),
             "-map",
             "0:v",
             "-map",
@@ -2163,11 +2173,50 @@ def build_chapter(path, G, a, work):
     )
     t_mux = time.time() - t0
     wav.unlink()
+    return mp4, n_enc, t_mux
+
+
+def build_chapter(path, G, a, work):
+    t_start = time.time()
+    cache, out = work / ".cache", work / "out"
+    out.mkdir(exist_ok=True)
+    meta, beats = read_beats(path, G)
+    meta["_work"] = path.parent
+    failed = _report_chapter_checks(path, beats, a, work)
+    if failed and not a.lint:
+        die("fix the beats above")
+    if a.lint:
+        _run_lint_mode(path, beats, G, a, work, cache, failed)
+        return
+
+    ensure_cache_tag(cache)
+    said = [spoken(b) for b in beats]
+    ah = [sha(a.engine, a.voice, for_voice(s, G)) for s, _ in said]
+    t0 = time.time()
+    n_tts = build_audio(
+        {h: for_voice(s, G) for h, (s, _) in zip(ah, said)}, cache / "audio", a, a.jobs
+    )
+    t_tts = time.time() - t0
+
+    pre = preamble(work, path)
+    mjobs = math_jobs(beats, pre)
+    t0 = time.time()
+    dims, n_math = build_math(mjobs, cache / "math", pre, a.jobs)
+    t_math = time.time() - t0
+
+    mathref = _make_mathref(cache, pre, dims)
+    tl, pcm, srt, chapters, total = _assemble_timeline(
+        beats, said, ah, cache, meta, a.motion, mathref
+    )
+    frames, n_new_frames, t_frames = _render_frames(tl, cache, a.jobs)
+    mp4, n_enc, t_mux = _mux_chapter(
+        path.stem, cache, out, pcm, tl, srt, chapters, meta, total
+    )
     wall = time.time() - t_start
     print(
         f"  {mp4.name}: {total / 60:.1f} min, {len(beats)} beats, {len(frames)} frames ({n_enc} encoded)\n"
         f"    voice {t_tts:.1f}s ({n_tts} new) · formulas {t_math:.1f}s ({n_math} new) · "
-        f"frames {t_frames:.1f}s ({len(todo)} new) · mux {t_mux:.1f}s · total {wall:.1f}s = {total / wall:.0f}x real time"
+        f"frames {t_frames:.1f}s ({n_new_frames} new) · mux {t_mux:.1f}s · total {wall:.1f}s = {total / wall:.0f}x real time"
     )
 
 
