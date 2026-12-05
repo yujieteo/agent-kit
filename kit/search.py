@@ -23,27 +23,27 @@ which while who whom why will with you your yours one also the via per use used"
 )
 
 
+def _block_text(block) -> str:
+    if not isinstance(block, dict):
+        return ""
+    t = block.get("type")
+    if t in ("text", "input_text", "output_text"):
+        return block.get("text", "")
+    if t == "tool_use":
+        return f"[{block.get('name')}] " + json.dumps(
+            block.get("input", {}), ensure_ascii=False
+        )
+    if t == "toolCall":
+        return f"[{block.get('name')}] " + json.dumps(
+            block.get("arguments", {}), ensure_ascii=False
+        )
+    return ""
+
+
 def text_of(content) -> str:
     if isinstance(content, str):
         return content
-    out = []
-    for b in content or []:
-        if not isinstance(b, dict):
-            continue
-        t = b.get("type")
-        if t in ("text", "input_text", "output_text"):
-            out.append(b.get("text", ""))
-        elif t == "tool_use":
-            out.append(
-                f"[{b.get('name')}] "
-                + json.dumps(b.get("input", {}), ensure_ascii=False)
-            )
-        elif t == "toolCall":
-            out.append(
-                f"[{b.get('name')}] "
-                + json.dumps(b.get("arguments", {}), ensure_ascii=False)
-            )
-    return "\n".join(x for x in out if x)
+    return "\n".join(x for b in content or [] if (x := _block_text(b)))
 
 
 def claude_rows():
@@ -68,28 +68,33 @@ def claude_file(f: Path, sid: str, kind: str):
                 yield sid, kind, project, d.get("timestamp", ""), d["type"], t
 
 
+def pi_file(f: Path):
+    sid = f.stem
+    with f.open(errors="replace") as fh:
+        for line in fh:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("type") == "session":
+                sid = d.get("id", sid)
+                continue
+            m = d.get("message") or {}
+            if d.get("type") != "message" or m.get("role") not in ("user", "assistant"):
+                continue
+            t = text_of(m.get("content"))
+            if t.strip():
+                yield sid, "pi", "", d.get("timestamp", ""), m["role"], t
+
+
 def pi_rows():
     root = (
         Path(os.environ.get("PI_CODING_AGENT_DIR") or HOME / ".pi/agent") / "sessions"
     )
-    for f in root.rglob("*.jsonl") if root.is_dir() else []:
-        sid = f.stem
-        with f.open(errors="replace") as fh:
-            for line in fh:
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                if d.get("type") == "session":
-                    sid = d.get("id", sid)
-                m = d.get("message") or {}
-                if d.get("type") == "message" and m.get("role") in (
-                    "user",
-                    "assistant",
-                ):
-                    t = text_of(m.get("content"))
-                    if t.strip():
-                        yield sid, "pi", "", d.get("timestamp", ""), m["role"], t
+    if not root.is_dir():
+        return
+    for f in root.rglob("*.jsonl"):
+        yield from pi_file(f)
 
 
 def build_index(path: Path = DB) -> Counter:

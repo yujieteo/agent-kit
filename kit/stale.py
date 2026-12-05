@@ -21,18 +21,19 @@ def skill_names() -> set[str]:
         HOME / ".agents/skills",
         claude_dir() / "plugins",
     ):
-        if r.is_dir():
-            for f in r.rglob("SKILL.md"):
-                if ".trash" in f.parts:
-                    continue
-                names.add(f.parent.name)
-                m = re.search(
-                    r"^name:\s*['\"]?([\w:.-]+)",
-                    f.read_text(errors="replace")[:500],
-                    re.M,
-                )
-                if m:
-                    names.add(m.group(1))
+        if not r.is_dir():
+            continue
+        for f in r.rglob("SKILL.md"):
+            if ".trash" in f.parts:
+                continue
+            names.add(f.parent.name)
+            m = re.search(
+                r"^name:\s*['\"]?([\w:.-]+)",
+                f.read_text(errors="replace")[:500],
+                re.M,
+            )
+            if m:
+                names.add(m.group(1))
     return names
 
 
@@ -178,6 +179,42 @@ def repo_before(para: str, pos: int, default: str | None) -> str | None:
     return last or default
 
 
+def _resolve_repo_slug(
+    repo: str | None, para: str, pos: int, default: str | None
+) -> str | None:
+    name = repo if repo and repo_slug(repo) else repo_before(para, pos, default)
+    return repo_slug(name) if name else None
+
+
+def _check_memory_sentence(
+    para: str, sent: str, default: str | None, out: list[str]
+) -> None:
+    at = para.find(sent)
+    slug_prs = SLUG_PR_RE.findall(sent)
+    prs = [(slug, n) for slug, n in slug_prs]
+    if not slug_prs:
+        prs = [
+            (_resolve_repo_slug(m.group(1), para, at + m.start(), default), m.group(2))
+            for m in PR_RE.finditer(sent)
+        ]
+    if PR_OPEN.search(sent) and not PR_DONE.search(sent):
+        for slug, n in prs:
+            st = pr_state(slug, int(n)) if slug else None
+            if st in ("MERGED", "CLOSED"):
+                out.append(
+                    f"PR {n} ({slug}) is called open, GitHub says {st}: {sent.strip()[:110]!r}"
+                )
+    if BRANCH_SKIP.search(sent):
+        return
+    for m in BRANCH_RE.finditer(sent):
+        repo, branch = m.group(1), m.group(2) or m.group(3)
+        slug = _resolve_repo_slug(repo, para, at + m.start(), default)
+        if slug and not branch_exists(slug, branch):
+            out.append(
+                f"branch {branch} is not on GitHub ({slug}): {sent.strip()[:110]!r}"
+            )
+
+
 def check_memory(path: Path) -> list[str]:
     raw = path.read_text(errors="replace")
     front = raw.split("\n---\n", 1)[0] if raw.startswith("---\n") else ""
@@ -190,39 +227,7 @@ def check_memory(path: Path) -> list[str]:
     out = []
     for para in [p for p in re.split(r"\n\s*\n|\n(?=- )", text) if p.strip()]:
         for sent in sentences(para):
-            at = para.find(sent)
-            slug_prs = SLUG_PR_RE.findall(sent)
-            prs = [(slug, n) for slug, n in slug_prs]
-            if not slug_prs:
-                for m in PR_RE.finditer(sent):
-                    repo, n = m.group(1), m.group(2)
-                    name = (
-                        repo
-                        if repo and repo_slug(repo)
-                        else repo_before(para, at + m.start(), default)
-                    )
-                    prs.append((repo_slug(name) if name else None, n))
-            if PR_OPEN.search(sent) and not PR_DONE.search(sent):
-                for slug, n in prs:
-                    st = pr_state(slug, int(n)) if slug else None
-                    if st in ("MERGED", "CLOSED"):
-                        out.append(
-                            f"PR {n} ({slug}) is called open, GitHub says {st}: {sent.strip()[:110]!r}"
-                        )
-            if BRANCH_SKIP.search(sent):
-                continue
-            for m in BRANCH_RE.finditer(sent):
-                repo, branch = m.group(1), m.group(2) or m.group(3)
-                name = (
-                    repo
-                    if repo and repo_slug(repo)
-                    else repo_before(para, at + m.start(), default)
-                )
-                slug = repo_slug(name) if name else None
-                if slug and not branch_exists(slug, branch):
-                    out.append(
-                        f"branch {branch} is not on GitHub ({slug}): {sent.strip()[:110]!r}"
-                    )
+            _check_memory_sentence(para, sent, default, out)
     live = {
         p
         for para in re.split(r"\n\s*\n|\n(?=- )", text)

@@ -16,17 +16,17 @@ def _tree_files(root: Path, base: Path) -> dict[str, Path]:
     out: dict[str, Path] = {}
     for s in repo_skills():
         d = base / s
-        if d.is_dir():
-            for f in sorted(d.rglob("*")):
-                if (
-                    f.is_file()
-                    and f.name != ".DS_Store"
-                    and "__pycache__" not in f.parts
-                    and f.suffix != ".pyc"
-                ):
-                    out[f"{f.relative_to(root)}"] = f
-        else:
+        if not d.is_dir():
             out[f"skills/{s}/SKILL.md"] = d / "SKILL.md"
+            continue
+        for f in sorted(d.rglob("*")):
+            if (
+                f.is_file()
+                and f.name != ".DS_Store"
+                and "__pycache__" not in f.parts
+                and f.suffix != ".pyc"
+            ):
+                out[f"{f.relative_to(root)}"] = f
     return out
 
 
@@ -54,19 +54,25 @@ def cmd_install(_force: bool = False) -> int:
     return cmd_verify()
 
 
+def _verify_entry(k: str, sp: Path | None, lp: Path | None) -> str | None:
+    if sp is None:
+        return f"{k}: extra installed file not in repo ({lp})"
+    if lp is None or not lp.exists():
+        return f"{k}: missing in {roots(HOME)['agents']}"
+    live_hash, repo_hash = sha256(lp), sha256(sp)
+    if live_hash != repo_hash:
+        return f"{k}: {live_hash} != repo {repo_hash}"
+    return None
+
+
 def cmd_verify() -> int:
     want = source_files()
     live = installed_files(HOME)
-    bad: list[str] = []
-    for k in sorted(set(want) | set(live)):
-        sp = want.get(k)
-        lp = live.get(k)
-        if sp is None:
-            bad.append(f"{k}: extra installed file not in repo ({lp})")
-        elif lp is None or not lp.exists():
-            bad.append(f"{k}: missing in {roots(HOME)['agents']}")
-        elif sha256(lp) != sha256(sp):
-            bad.append(f"{k}: {sha256(lp)} != repo {sha256(sp)}")
+    bad = [
+        err
+        for k in sorted(set(want) | set(live))
+        if (err := _verify_entry(k, want.get(k), live.get(k)))
+    ]
     for b in bad:
         say("FAIL " + b)
     say(f"verify: {'FAIL' if bad else 'PASS'} ({len(want)} files)")
