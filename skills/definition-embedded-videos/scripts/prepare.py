@@ -527,22 +527,26 @@ def sentences(par):
     return out
 
 
-def from_tex(path, source, first_section=1):
-    s = load(path)
-    s = re.sub(r"\\iffalse.*?\\fi\b", "", s, flags=re.S)
-    pre, _, body = s.partition("\\begin{document}")
-    body = body.split("\\end{document}")[0]
-    body = re.split(
-        r"\\begin\{thebibliography\}|\\bibliography\{|\\printbibliography", body
-    )[0]
-    title = (
-        brace(pre + body, m.end() - 1)[0]
-        if (m := re.search(r"\\title\s*(?:\[[^\]]*\])?\s*\{", pre + body))
-        else path.stem
-    )
+_META_CMDS = (
+    "title",
+    "author",
+    "address",
+    "email",
+    "date",
+    "thanks",
+    "subjclass",
+    "keywords",
+    "dedicatory",
+)
+
+
+def _extract_tex_meta(pre, body, fallback_title):
+    combined = pre + body
+    m = re.search(r"\\title\s*(?:\[[^\]]*\])?\s*\{", combined)
+    title = brace(combined, m.end() - 1)[0] if m else fallback_title
     authors = []
-    for m in re.finditer(r"\\author\s*(?:\[[^\]]*\])?\s*\{", pre + body):
-        a = strip_cmd_with_arg(brace(pre + body, m.end() - 1)[0], "thanks")
+    for m in re.finditer(r"\\author\s*(?:\[[^\]]*\])?\s*\{", combined):
+        a = strip_cmd_with_arg(brace(combined, m.end() - 1)[0], "thanks")
         a = re.sub(
             r"\s+",
             " ",
@@ -562,9 +566,11 @@ def from_tex(path, source, first_section=1):
             macros[m.group(1) or m.group(2)] = re.sub(
                 r"\s+", " ", val
             )  # text shorthands such as \ie -> i.e.
+    return title, authors, macros
 
-    body, labels = number(body, pre, first_section)
-    math, unknown = [], Counter()
+
+def _extract_math(body):
+    math = []
 
     def keep(tex, disp, env=None):
         math.append((math_clean(tex, env), disp))
@@ -583,7 +589,10 @@ def from_tex(path, source, first_section=1):
         flags=re.S,
     )
     body = re.sub(r"\\\((.*?)\\\)", lambda m: keep(m.group(1), False), body, flags=re.S)
-    body = dollars(body, keep)
+    return dollars(body, keep), math
+
+
+def _strip_non_prose(body):
     for env in DROP_ENVS:
         e = re.escape(env)
         body = re.sub(
@@ -592,48 +601,30 @@ def from_tex(path, source, first_section=1):
             body,
             flags=re.S,
         )
-    for name in (
-        "title",
-        "author",
-        "address",
-        "email",
-        "date",
-        "thanks",
-        "subjclass",
-        "keywords",
-        "dedicatory",
-    ):
+    for name in _META_CMDS:
         body = strip_cmd_with_arg(body, name)
     notes = []
-
     while m := re.search(r"\\footnote\s*(?=\{)", body):
         inner, end = brace(body, m.end())
         notes.append(inner)
         body = body[: m.start()] + f"\x03{len(notes) - 1}\x03" + body[end:]
+    return body, notes
+
+
+def _rewrite_structure(body):
     body = re.sub(r"\\begin\{abstract\}", "\n\n\x02## Abstract\x02\n\n", body)
     body = re.sub(
         r"\\end\{abstract\}|\\begin\{(?:center|quote|quotation|flushleft|document)\}|\\end\{(?:center|quote|quotation|flushleft)\}",
         "\n\n",
         body,
     )
-
-    def head(m):
-        inner, end = brace(body, m.end())
-        return (
-            m.start(),
-            end,
-            "\n\n\x02## "
-            + ((m.group(2) + " ") if m.group(2) else "")
-            + "\x04"
-            + inner
-            + "\x04\x02\n\n",
-        )
-
     while m := re.search(
         r"\\(section|subsection|subsubsection)\u27e6([^\u27e7]*)\u27e7\s*(?=\{)", body
     ):
-        a, b, rep = head(m)
-        body = body[:a] + rep + body[b:]
+        inner, end = brace(body, m.end())
+        prefix = (m.group(2) + " ") if m.group(2) else ""
+        rep = f"\n\n\x02## {prefix}\x04{inner}\x04\x02\n\n"
+        body = body[: m.start()] + rep + body[end:]
     body = re.sub(
         r"\\paragraph\*?\s*\{([^}]*)\}",
         lambda m: "\n\n" + m.group(1).rstrip(". ") + ". ",
@@ -662,72 +653,75 @@ def from_tex(path, source, first_section=1):
         lambda m: "\n\n" + (m.group(1) + " " if m.group(1) else ""),
         body,
     )
-    body = re.sub(
+    return re.sub(
         r"\\begin\{[A-Za-z*]+\}(?:\[[^\]]*\])?|\\end\{[A-Za-z*]+\}", "\n\n", body
     )
 
+
+def _header_lines(title, authors, source, labels, macros):
     lines = [f"# {text_clean(title, labels, macros, Counter()).strip()}"]
     if authors:
+        joined = (
+            ", ".join(authors[:-1])
+            + (" and " if len(authors) > 1 else "")
+            + authors[-1]
+        )
         lines.append(
-            "@authors "
-            + text_clean(
-                ", ".join(authors[:-1])
-                + (" and " if len(authors) > 1 else "")
-                + authors[-1],
-                labels,
-                macros,
-                Counter(),
-            ).strip()
+            "@authors " + text_clean(joined, labels, macros, Counter()).strip()
         )
     if source:
         lines.append("@source " + source)
+    return lines
 
-    def restore(t):
-        def inline(m):
-            tex, rest = math[int(m.group(1))][0], t[m.end() : m.end() + 2]
-            name = re.fullmatch(r"([A-Za-z0-9]{1,3}|\*)(\^\*)?", tex)
-            if name and re.match(
-                r"-[A-Za-z]", rest
-            ):  # "$K$-theory" is a name, not a formula: K-theory
-                return name.group(1) + ("*" if name.group(2) else "")
-            return "$" + tex + "$"
 
-        t = re.sub(r"\x00I(\d+)\x00", inline, t)
-        t = re.sub(
-            r"\s*\x00D(\d+)\x00\s*",
-            lambda m: " $$" + math[int(m.group(1))][0] + "$$ ",
-            t,
-        )
-        t = re.sub(r"\s+", " ", t).strip()
-        t = re.sub(r"\(\s*\)|\[\s*\]", "", t)
-        return re.sub(r"\s+([,.;:?!)])", r"\1", re.sub(r"([(\[])\s+", r"\1", t))
+def _restore_math(t, math):
+    def inline(m):
+        tex, rest = math[int(m.group(1))][0], t[m.end() : m.end() + 2]
+        name = re.fullmatch(r"([A-Za-z0-9]{1,3}|\*)(\^\*)?", tex)
+        if name and re.match(
+            r"-[A-Za-z]", rest
+        ):  # "$K$-theory" is a name, not a formula: K-theory
+            return name.group(1) + ("*" if name.group(2) else "")
+        return "$" + tex + "$"
 
-    def emit(par):
-        par = re.sub(r"\s+", " ", text_clean(par, labels, macros, unknown)).strip()
-        for sent in sentences(par):
-            fn = [int(k) for k in re.findall(r"\x03(\d+)\x03", sent)]
-            sent = restore(re.sub(r"\x03\d+\x03", "", sent))
-            if sent and re.search(r"[A-Za-z$]", sent):
-                lines.append(sent)
-            for k in fn:  # a footnote is read right after its sentence
-                emit(notes[k])
+    t = re.sub(r"\x00I(\d+)\x00", inline, t)
+    t = re.sub(
+        r"\s*\x00D(\d+)\x00\s*",
+        lambda m: " $$" + math[int(m.group(1))][0] + "$$ ",
+        t,
+    )
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\(\s*\)|\[\s*\]", "", t)
+    return re.sub(r"\s+([,.;:?!)])", r"\1", re.sub(r"([(\[])\s+", r"\1", t))
 
-    def emit_piece(piece, skipping):
-        if piece.startswith("\x02"):
-            h = piece.strip("\x02")
-            if "\x04" in h:
-                a, t, _ = h.split("\x04")
-                h = a + restore(text_clean(t, labels, macros, unknown))
-            skipping = bool(
-                re.search(r"acknowledg", h, re.I)
-            )  # not part of the argument
-            if not skipping:
-                lines.append(h)
-            return skipping
-        if piece and not skipping:
-            emit(piece)
+
+def _emit_paragraph(par, notes, math, labels, macros, unknown, lines):
+    par = re.sub(r"\s+", " ", text_clean(par, labels, macros, unknown)).strip()
+    for sent in sentences(par):
+        fn = [int(k) for k in re.findall(r"\x03(\d+)\x03", sent)]
+        sent = _restore_math(re.sub(r"\x03\d+\x03", "", sent), math)
+        if sent and re.search(r"[A-Za-z$]", sent):
+            lines.append(sent)
+        for k in fn:  # a footnote is read right after its sentence
+            _emit_paragraph(notes[k], notes, math, labels, macros, unknown, lines)
+
+
+def _emit_piece(piece, skipping, notes, math, labels, macros, unknown, lines):
+    if piece.startswith("\x02"):
+        h = piece.strip("\x02")
+        if "\x04" in h:
+            a, t, _ = h.split("\x04")
+            h = a + _restore_math(text_clean(t, labels, macros, unknown), math)
+        skipping = bool(re.search(r"acknowledg", h, re.I))  # not part of the argument
+        if not skipping:
+            lines.append(h)
         return skipping
+    if piece and not skipping:
+        _emit_paragraph(piece, notes, math, labels, macros, unknown, lines)
+    return skipping
 
+
+def _emit_tex_body(body, notes, math, labels, macros, unknown, lines):
     skipping = False
     for chunk in re.split(r"\n\s*\n", body):
         chunk = chunk.strip()
@@ -735,7 +729,27 @@ def from_tex(path, source, first_section=1):
             continue
         lines.append("")
         for piece in re.split(r"(\x02.*?\x02)", chunk, flags=re.S):
-            skipping = emit_piece(piece.strip(), skipping)
+            skipping = _emit_piece(
+                piece.strip(), skipping, notes, math, labels, macros, unknown, lines
+            )
+
+
+def from_tex(path, source, first_section=1):
+    s = load(path)
+    s = re.sub(r"\\iffalse.*?\\fi\b", "", s, flags=re.S)
+    pre, _, body = s.partition("\\begin{document}")
+    body = body.split("\\end{document}")[0]
+    body = re.split(
+        r"\\begin\{thebibliography\}|\\bibliography\{|\\printbibliography", body
+    )[0]
+    title, authors, macros = _extract_tex_meta(pre, body, path.stem)
+    body, labels = number(body, pre, first_section)
+    body, math = _extract_math(body)
+    body, notes = _strip_non_prose(body)
+    body = _rewrite_structure(body)
+    lines = _header_lines(title, authors, source, labels, macros)
+    unknown = Counter()
+    _emit_tex_body(body, notes, math, labels, macros, unknown, lines)
     return lines, unknown, len(math)
 
 
