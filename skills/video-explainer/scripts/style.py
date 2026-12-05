@@ -13,6 +13,15 @@ PASSIVE = re.compile(
     re.I,
 )
 NOT_PASSIVE = {"tired", "needed", "based", "interested", "used"}
+NOT_ING = {
+    "during",
+    "nothing",
+    "something",
+    "everything",
+    "anything",
+    "thing",
+    "things",
+}
 
 
 def syllables(word):
@@ -38,43 +47,39 @@ def grade(sentences):
     return 0.39 * len(ws) / len(sentences) + 11.8 * syl / len(ws) - 15.59
 
 
+def _check_en_sentence(s, terms, details, errors):
+    ws = words(s)
+    n = len(ws)
+    if n > 25:
+        errors.append(f"STE length: {n} words (descriptive max 25): {s}")
+    elif n > 20:
+        details.append(f"STE length: {n} words (procedural max 20): {s}")
+    for m in PASSIVE.finditer(s):
+        if m.group(3).lower() not in NOT_PASSIVE:
+            details.append(f"STE active voice: passive '{m.group(0)}': {s}")
+    ing = [
+        w
+        for w in ws
+        if w.lower().endswith("ing")
+        and len(w) > 4
+        and w.lower() not in terms
+        and w.lower() not in NOT_ING
+    ]
+    if ing:
+        details.append(f"STE verb form: -ing {ing}: {s}")
+    long = [w for w in ws if syllables(w) >= 4 and w.lower() not in terms]
+    if long:
+        details.append(f"long word {long}: {s}")
+    g = grade([s])
+    if g > 10:
+        details.append(f"grade {g:.1f}: {s}")
+
+
 def report(en, zh, terms=()):
     terms = {t.lower() for t in terms}
     details, errors = [], []
     for s in en:
-        n = len(words(s))
-        if n > 25:
-            errors.append(f"STE length: {n} words (descriptive max 25): {s}")
-        elif n > 20:
-            details.append(f"STE length: {n} words (procedural max 20): {s}")
-        for m in PASSIVE.finditer(s):
-            if m.group(3).lower() not in NOT_PASSIVE:
-                details.append(f"STE active voice: passive '{m.group(0)}': {s}")
-        ing = [
-            w
-            for w in words(s)
-            if w.lower().endswith("ing")
-            and len(w) > 4
-            and w.lower() not in terms
-            and w.lower()
-            not in {
-                "during",
-                "nothing",
-                "something",
-                "everything",
-                "anything",
-                "thing",
-                "things",
-            }
-        ]
-        if ing:
-            details.append(f"STE verb form: -ing {ing}: {s}")
-        long = [w for w in words(s) if syllables(w) >= 4 and w.lower() not in terms]
-        if long:
-            details.append(f"long word {long}: {s}")
-        g = grade([s])
-        if g > 10:
-            details.append(f"grade {g:.1f}: {s}")
+        _check_en_sentence(s, terms, details, errors)
     for s in zh:
         han = len(re.findall(r"[一-鿿]", s))
         if han > 32:

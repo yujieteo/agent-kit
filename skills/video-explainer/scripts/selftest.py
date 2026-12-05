@@ -95,8 +95,7 @@ def judge(name, code, out, want, missed):
         missed.append(name)
 
 
-def main():
-    missed, clean = [], (EX / "minimal.py").read_text(encoding="utf-8")
+def _check_script_faults(clean, missed):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         shutil.copy(EX / "minimal_source.txt", tmp)
@@ -118,11 +117,9 @@ def main():
                 want,
                 missed,
             )
-    if missed:
-        sys.exit(
-            f"SELFTEST FAILED before any video was built: these faults got through: {missed}"
-        )
 
+
+def _check_video_faults(clean, missed):
     video = WORK / "min.mp4"
     code, out = run("build.py", EX / "minimal.py", video, WORK)
     code2, out2 = (
@@ -133,10 +130,8 @@ def main():
             "the clean example does not build and verify:\n" + (out + out2)[-1500:]
         )
     print("ok     clean example builds and verifies")
-    subs, pages = (
-        (WORK / "subs.ass").read_text(encoding="utf-8"),
-        (WORK / "pages.txt").read_text(),
-    )
+    subs = (WORK / "subs.ass").read_text(encoding="utf-8")
+    pages = (WORK / "pages.txt").read_text()
     en = [x for x in subs.splitlines() if x.startswith("Dialogue") and ",Sub," in x]
     at = [
         [
@@ -190,7 +185,17 @@ def main():
     finally:
         (WORK / "subs.ass").write_text(subs, encoding="utf-8")
         (WORK / "pages.txt").write_text(pages)
-    total = len(SCRIPT_FAULTS) + len(video_faults)
+    return len(video_faults)
+
+
+def main():
+    missed, clean = [], (EX / "minimal.py").read_text(encoding="utf-8")
+    _check_script_faults(clean, missed)
+    if missed:
+        sys.exit(
+            f"SELFTEST FAILED before any video was built: these faults got through: {missed}"
+        )
+    total = len(SCRIPT_FAULTS) + _check_video_faults(clean, missed)
     if missed:
         sys.exit(
             f"SELFTEST FAILED: {len(missed)} of {total} planted faults got through: {missed}"

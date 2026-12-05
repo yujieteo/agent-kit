@@ -15,7 +15,8 @@ import torch
 from qwen_tts import Qwen3TTSModel
 
 RATE = 24000
-spec = json.load(open(sys.argv[1], encoding="utf8"))
+with open(sys.argv[1], encoding="utf8") as f:
+    spec = json.load(f)
 dev = "mps" if torch.backends.mps.is_available() else "cpu"
 model = Qwen3TTSModel.from_pretrained(
     "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", device_map=dev, dtype=torch.float32
