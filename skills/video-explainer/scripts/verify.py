@@ -189,7 +189,7 @@ for lang in order:
         f"transcript {lang}: {'character' if zh else 'word'}_error_rate={rate:.3f} "
         f"differences={len(ops)} (all in heard_diff_{lang}.txt; read them for misread names and terms)"
     )
-    for t_, x, y in ops[:10]:
+    for _, x, y in ops[:10]:
         print(f"  script '{x}' heard '{y}'")
     if rate > MAX_HEARD[lang]:
         fails.append(

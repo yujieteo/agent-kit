@@ -798,7 +798,7 @@ def main():
             k, sec, ease = mo
             if ease not in EASE or not 0 <= k < want:
                 sys.exit(f"frame {n}: bad motion {mo}")
-            motions.append((n, len(chunks) + k, k, sec, ease, title, body, want))
+            motions.append((n, len(chunks) + k, k, sec, ease, title, body))
         deck.append(frame_tex(title, body, f"\\tvalafter{{{mo[0]}}}" if mo else "1"))
         hand.append(frame_tex(title, body, "1"))
         fstart.append(len(chunks))
@@ -876,7 +876,7 @@ def main():
 
     # Motion: render the frame once per video frame, with \tval eased from 0 to 1.
     mframes = {}
-    for n, g, k, sec, ease, title, body, want in [] if audio_only else motions:
+    for n, g, k, sec, ease, title, body in [] if audio_only else motions:
         steps = max(2, round(sec * FPS))
         f = bezier(*EASE[ease])
         doc = [preamble()] + [
