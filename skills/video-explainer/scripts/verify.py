@@ -36,6 +36,21 @@ def ff(*args):
     )
 
 
+WORDS = "zero one two three four five six seven eight nine ten eleven twelve".split()
+
+
+def _normalize_zh(s):
+    # Characters for Chinese, whole words for embedded English.
+    return re.findall(r"[一-鿿]|[a-z]+|\d+", s.lower())
+
+
+def _normalize_en(s):
+    return [
+        str(WORDS.index(w)) if w in WORDS else w
+        for w in re.findall(r"[a-z0-9']+", s.lower().replace("-", " ").replace(",", ""))
+    ]
+
+
 def sec(s):
     h, m, x = s.split(":")
     return int(h) * 3600 + int(m) * 60 + float(x)
@@ -126,7 +141,6 @@ if len(chg) != len(exp) or max(err, default=0) >= 0.25:
 # Transcript: what a speech recogniser hears, against what the subtitles show, one language at a time.
 order = getattr(m, "VOICE", "en").split("+")
 cli = shutil.which("whisper-cli")
-WORDS = "zero one two three four five six seven eight nine ten eleven twelve".split()
 heard_text = {}
 for lang in order:
     zh = lang == "zh"
@@ -159,16 +173,10 @@ for lang in order:
         capture_output=True,
     )
     if zh:
-        # Characters for Chinese, whole words for embedded English.
-        norm = lambda s: re.findall(r"[一-鿿]|[a-z]+|\d+", s.lower())
+        norm = _normalize_zh
         said = norm("".join(shown(c, 1) for f in m.FRAMES for c in f[2]))
     else:
-        norm = lambda s: [
-            str(WORDS.index(w)) if w in WORDS else w
-            for w in re.findall(
-                r"[a-z0-9']+", s.lower().replace("-", " ").replace(",", "")
-            )
-        ]
+        norm = _normalize_en
         said = norm(" ".join(shown(c) for f in m.FRAMES for c in f[2]))
     heard_text[lang] = (W / f"heard_{lang}.txt").read_text()
     heard = norm(heard_text[lang])

@@ -81,6 +81,10 @@ def run(tool, *args):
     return r.returncode, r.stdout + r.stderr
 
 
+def _ass_stamp(t):
+    return f"0:{int(t // 60):02d}:{t % 60:05.2f}"
+
+
 def judge(name, code, out, want, missed):
     hit = code != 0 and re.search(want, out)
     print(
@@ -147,8 +151,7 @@ def main():
     gap = max(
         range(len(en) - 1), key=lambda i: at[i + 1][0] - at[i][1]
     )  # the practice pause: no subtitle
-    stamp = lambda t: f"0:{int(t // 60):02d}:{t % 60:05.2f}"
-    quiet = f"Dialogue: 0,{stamp(at[gap][1] + 0.7)},{stamp(at[gap + 1][0] - 0.7)},Sub,,0,0,0,,planted"
+    quiet = f"Dialogue: 0,{_ass_stamp(at[gap][1] + 0.7)},{_ass_stamp(at[gap + 1][0] - 0.7)},Sub,,0,0,0,,planted"
     longest = en[max(range(len(en)), key=lambda i: at[i][1] - at[i][0])]
     long = re.findall(r"duration (\d+\.\d{4})\n", pages)
     (WORK / "swap.py").write_text(clean.replace(*SWAP), encoding="utf-8")

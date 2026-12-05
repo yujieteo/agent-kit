@@ -595,6 +595,10 @@ CITE = re.compile(
 )
 
 
+def _strip_thousands(s):
+    return re.sub(r"(?<=\d),(?=\d{3})", "", s)
+
+
 def check_sources(mod):
     """A frame that cites slides or pages may say only numbers those pages hold, or numbers it lists as 'own'."""
     src = getattr(mod, "SOURCE", None)
@@ -615,8 +619,7 @@ def check_sources(mod):
             check=True,
         ).stdout
     )
-    plain = lambda s: re.sub(r"(?<=\d),(?=\d{3})", "", s)
-    pages, bad = [plain(t) for t in text.split("\f")], []
+    pages, bad = [_strip_thousands(t) for t in text.split("\f")], []
     for i, f in enumerate(mod.FRAMES):
         cited = []
         for m in CITE.finditer(f[1]):
@@ -634,9 +637,9 @@ def check_sources(mod):
                 f"frame {i} ({f[0]}): cites {cited}, but {p.name} has {len(pages)} pages"
             )
         have = " ".join(pages[n - 1] for n in cited)
-        own = {plain(str(x)) for x in meta(f).get("own", [])}
+        own = {_strip_thousands(str(x)) for x in meta(f).get("own", [])}
         said = {
-            plain(n)
+            _strip_thousands(n)
             for c in f[2]
             for n in re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?", CITE.sub("", shown(c)))
         }
