@@ -1824,6 +1824,16 @@ def preamble(work, path):
     return "\n".join(f.read_text() for f in files)
 
 
+def ensure_cache_tag(cache):
+    cache.mkdir(parents=True, exist_ok=True)
+    tag = cache / "CACHEDIR.TAG"
+    if not tag.exists():
+        tag.write_text(
+            "Signature: 8a477f597d28d172789f06886806bc55\n"
+            "# Reproducible render cache created by definition-embedded-videos build.py.\n"
+        )
+
+
 def build_chapter(path, G, a, work):
     t_start = time.time()
     cache, out = work / ".cache", work / "out"
@@ -1927,6 +1937,7 @@ def build_chapter(path, G, a, work):
                 + "\n"
             )
         if a.formulas:
+            ensure_cache_tag(cache)
             pre = preamble(work, path)
             mj = math_jobs(beats, pre)
             build_math(mj, cache / "math", pre, a.jobs)
@@ -1935,6 +1946,7 @@ def build_chapter(path, G, a, work):
             die(f"{path.name} is not ready to build: see the lines above")
         return
 
+    ensure_cache_tag(cache)
     # voice
     said = [spoken(b) for b in beats]
     ah = [sha(a.engine, a.voice, for_voice(s, G)) for s, _ in said]
