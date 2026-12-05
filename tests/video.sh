@@ -134,4 +134,5 @@ try:
 finally:
     os.environ["PATH"] = old_path
 PY
+expect 0 "video scripts: characterization tests" python3 "$repo/tests/test_video.py"
 exit $fail
