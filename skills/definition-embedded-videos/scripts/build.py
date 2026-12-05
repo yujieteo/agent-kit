@@ -754,173 +754,144 @@ POWER = {
 }
 
 
+_MAPS_POWER = {
+    "star": "upper star",
+    "- 1": "inverse",
+    "minus 1": "inverse",
+    "prime": "prime",
+}
+_MAP_ARROWS = {
+    "\\to",
+    "\\hook",
+    "\\hookrightarrow",
+    "\\rightarrow",
+    "\\twoheadrightarrow",
+    "\\xrightarrow",
+}
+
+
+def _is_fn_callee(prev):
+    if isinstance(prev, tuple):
+        return True
+    if not isinstance(prev, str):
+        return False
+    if "maps" in READOUT and (
+        re.fullmatch(r"[A-Za-z]", prev)
+        or (prev in SAY and SAY[prev].split()[-1] not in NOT_FN)
+    ):
+        return True
+    return bool(
+        prev == "}"
+        or re.fullmatch(r"[A-Zfgh]", prev)
+        or (prev in SAY and prev[1:] in GREEK)
+        or re.match(r"\\(mathrm|text|operatorname|mathbf|mathcal|mathbb)\s*\{", prev)
+    )
+
+
+def _say_atom(marked, i):
+    """One token or {group} (including a font/accent command and its argument). Returns (words, next_i)."""
+    t = marked[i]
+    if t == "{":
+        depth, j = 1, i + 1
+        while j < len(marked) and depth:
+            depth += (marked[j] == "{") - (marked[j] == "}")
+            j += 1
+        return _say_range(marked, i + 1, j - 1), j
+    if isinstance(t, str) and (t in FONT or t in AFTER):
+        w, j = _say_atom(marked, i + 1)
+        return w + ([AFTER[t]] if t in AFTER else []), j
+    return _say_range(marked, i, i + 1), i + 1
+
+
+def _say_protected(token):
+    m = re.match(r"\\(\w+)\s*\{([^{}]*)\}", token)
+    if not m:
+        raise KeyError(token)  # diagram command: the writer supplies the spoken form
+    if m.group(1) in ("begin", "end"):
+        return []
+    inner = m.group(2).strip()
+    num = re.fullmatch(r"\(([\dA-Z.]+)\)", inner)
+    return [f", equation {num.group(1)}" if num else inner]
+
+
+def _say_token(marked, i, end):
+    t = marked[i]
+    if isinstance(t, tuple):
+        return [t[0].say], i + 1
+    if t in SKIP or t == "}":
+        return [], i + 1
+    if t == "{" or t in FONT or t in AFTER:
+        return _say_atom(marked, i)
+    if t == "\\frac":
+        a, j = _say_atom(marked, i + 1)
+        b, nxt = _say_atom(marked, j)
+        return a + ["over"] + b, nxt
+    if t == "\\sqrt":
+        w, nxt = _say_atom(marked, i + 1)
+        return ["the square root of"] + w, nxt
+    if t == "^":
+        w, nxt = _say_atom(marked, i + 1)
+        key = " ".join(w)
+        if "maps" in READOUT:
+            return [_MAPS_POWER.get(key, key)], nxt
+        return [POWER.get(key, "to the " + key)], nxt
+    if t == "_":
+        w, nxt = _say_atom(marked, i + 1)
+        if "maps" in READOUT and w == ["star"]:
+            return ["lower star"], nxt
+        return ["sub"] + w, nxt
+    if t == ":" and "maps" in READOUT:
+        if i + 1 < end and marked[i + 1] == "=":
+            return ["is defined as"], i + 2
+        has_arrow = any(
+            isinstance(x, str) and x in _MAP_ARROWS for x in marked[i + 1 : end]
+        )
+        return ["from" if has_arrow else ","], i + 1
+    if t == "(":
+        prev = marked[i - 1] if i else None
+        if _is_fn_callee(prev):
+            return ["of"], i + 1
+        mul = isinstance(prev, str) and re.fullmatch(r"[a-z0-9]", prev)
+        return ["times," if mul else ","], i + 1
+    if t in (")", "[", "]"):
+        return [","], i + 1
+    if t == "\\\\":
+        return ["."], i + 1
+    if re.fullmatch(PROTECT, t):
+        return _say_protected(t), i + 1
+    if re.fullmatch(r"[A-Za-z]", t):
+        return [t], i + 1
+    if t.isdigit():
+        j = i
+        while j < end and isinstance(marked[j], str) and marked[j].isdigit():
+            j += 1
+        return ["".join(marked[i:j])], j
+    if t in SAY:
+        w = SAY[t]
+        if w.endswith(
+            " over"
+        ):  # `times over`, `the limit over`: only before a subscript
+            if i + 1 < end and marked[i + 1] == "_":
+                sub, nxt = _say_atom(marked, i + 2)
+                return [w] + sub + [","], nxt
+            w = w[:-5]
+        return [w], i + 1
+    raise KeyError(t)
+
+
+def _say_range(marked, i, end):
+    out = []
+    while i < end:
+        words, i = _say_token(marked, i, end)
+        out.extend(words)
+    return out
+
+
 def auto_say(marked):
     """Say a simple formula in words. None when it holds something this table does not know: the writer
     then gives the spoken form. Deliberately small: a wrong read-out is worse than a missing one."""
-
-    def atom(i):
-        """One token, or one {group}. Returns (words, next index)."""
-        t = marked[i]
-        if t == "{":
-            depth, j = 1, i + 1
-            while j < len(marked) and depth:
-                depth += (marked[j] == "{") - (marked[j] == "}")
-                j += 1
-            return run(i + 1, j - 1), j
-        if isinstance(t, str) and (
-            t in FONT or t in AFTER
-        ):  # \mathbb{Q}, \hat x: the command and its argument
-            w, j = atom(i + 1)
-            return w + ([AFTER[t]] if t in AFTER else []), j
-        return run(i, i + 1), i + 1
-
-    def run(i, end):
-        out = []
-        while i < end:
-            t = marked[i]
-            if isinstance(t, tuple):
-                out.append(t[0].say)
-                i += 1
-            elif t in SKIP or t == "}":
-                i += 1
-            elif t == "{":
-                w, i = atom(i)
-                out += w
-            elif t in FONT or t in AFTER:
-                w, i = atom(i)
-                out += w
-            elif t == "\\frac":
-                a, j = atom(i + 1)
-                b, i = atom(j)
-                out += a + ["over"] + b
-            elif t == "\\sqrt":
-                w, i = atom(i + 1)
-                out += ["the square root of"] + w
-            elif t == "^":
-                w, i = atom(i + 1)
-                key = " ".join(w)
-                if "maps" in READOUT:
-                    out.append(
-                        {
-                            "star": "upper star",
-                            "- 1": "inverse",
-                            "minus 1": "inverse",
-                            "prime": "prime",
-                        }.get(key, key)
-                    )
-                else:
-                    out.append(POWER.get(key, "to the " + key))
-            elif t == "_":
-                w, i = atom(i + 1)
-                if "maps" in READOUT and w == ["star"]:
-                    out.append("lower star")
-                else:
-                    out += ["sub"] + w
-            elif t == ":" and "maps" in READOUT:
-                nxt = marked[i + 1] if i + 1 < end else None
-                if nxt == "=":
-                    out.append("is defined as")
-                    i += 2
-                    continue
-                arrows = {
-                    "\\to",
-                    "\\hook",
-                    "\\hookrightarrow",
-                    "\\rightarrow",
-                    "\\twoheadrightarrow",
-                    "\\xrightarrow",
-                }
-                out.append(
-                    "from"
-                    if any(
-                        isinstance(x, str) and x in arrows for x in marked[i + 1 : end]
-                    )
-                    else ","
-                )
-                i += 1
-            elif t == "(":
-                prev = marked[i - 1] if i else None
-                fn = (
-                    isinstance(prev, tuple)
-                    or (
-                        "maps" in READOUT
-                        and isinstance(prev, str)
-                        and (
-                            re.fullmatch(r"[A-Za-z]", prev)
-                            or prev in SAY
-                            and SAY[prev].split()[-1] not in NOT_FN
-                        )
-                    )
-                    or (
-                        isinstance(prev, str)
-                        and (
-                            prev == "}"
-                            or re.fullmatch(r"[A-Zfgh]", prev)
-                            or prev in SAY
-                            and prev[1:] in GREEK
-                            or re.match(
-                                r"\\(mathrm|text|operatorname|mathbf|mathcal|mathbb)\s*\{",
-                                prev,
-                            )
-                        )
-                    )
-                )
-                out.append(
-                    "of"
-                    if fn
-                    else (
-                        "times,"
-                        if isinstance(prev, str) and re.fullmatch(r"[a-z0-9]", prev)
-                        else ","
-                    )
-                )
-                i += 1
-            elif t in (")", "[", "]"):
-                out.append(",")
-                i += 1
-            elif t == "\\\\":
-                out.append(".")
-                i += 1
-            elif re.fullmatch(PROTECT, t):
-                m = re.match(r"\\(\w+)\s*\{([^{}]*)\}", t)
-                if not m:
-                    raise KeyError(t)  # a diagram: the writer says it
-                if m.group(1) not in ("begin", "end"):
-                    num = re.fullmatch(
-                        r"\(([\dA-Z.]+)\)", m.group(2).strip()
-                    )  # the number of a display
-                    out.append(
-                        f", equation {num.group(1)}" if num else m.group(2).strip()
-                    )
-                i += 1
-            elif re.fullmatch(r"[A-Za-z]", t):
-                out.append(t)
-                i += 1
-            elif t.isdigit():
-                j = i
-                while j < end and isinstance(marked[j], str) and marked[j].isdigit():
-                    j += 1
-                out.append("".join(marked[i:j]))
-                i = j
-            elif t in SAY:
-                w = SAY[t]
-                if w.endswith(
-                    " over"
-                ):  # `times over`, `the limit over`: only before a subscript
-                    nxt = marked[i + 1] if i + 1 < end else None
-                    if nxt == "_":
-                        sub, i = atom(i + 2)
-                        out += [w] + sub + [","]
-                        continue
-                    w = w[:-5]
-                out.append(w)
-                i += 1
-            else:
-                raise KeyError(t)
-        return out
-
     try:
-        words = run(0, len(marked))
+        words = _say_range(marked, 0, len(marked))
     except (KeyError, IndexError):
         return None
     text = re.sub(r"\s+,", ",", " ".join(w for w in words if w))
