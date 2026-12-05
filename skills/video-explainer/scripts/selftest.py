@@ -24,7 +24,7 @@ SCRIPT_FAULTS = [
     ("chunks match reveals", '("It is 36, which is 6 squared.", "是三十六，也就是六的平方。"),\n', "", "overlays but"),
     ("sentence pairs", "练习。前六个", "练习前六个", "English sentences but"),
     ("every frame serves a problem", '{"serves": [1], "kp": 1,', '{"kp": 1,', "serves no target problem"),
-    ("practice in each knowledge point", ' ||3", ', '", ', "has no practice"),
+    ("practice in each knowledge point", ' ||3"', '"', "has no practice"),
     ("sentence length", "and 9 is 3 squared.", "and 9 is 3 squared" + LONG + ".", "STE length"),
     ("subtitle glyphs", "you always get a square.", "you always get a carré.", "unsafe subtitle glyphs"),
     ("spine bar", r"\vspace{2.7cm}", r"\spinebar{1}\vspace{2.7cm}", "defines no SPINE"),
