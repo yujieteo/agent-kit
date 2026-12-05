@@ -25,7 +25,7 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable, NamedTuple, NoReturn
 
 HERE = Path(__file__).resolve().parent
 # teoyujie.org series colours (blue, orange, violet, grass). The last two are the same
@@ -56,7 +56,7 @@ def sha(*parts):
     return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()[:20]
 
 
-def die(msg):
+def die(msg: str) -> NoReturn:
     sys.exit("error: " + msg)
 
 
@@ -69,7 +69,9 @@ class Entry:
         self.say, self.defn, self.scopes, self.line = say, defn, set(scopes), line
         self.toks = textoks(tex) if tex else []
         self.base = False  # (base): defined where the source uses it, never as a word inside a definition
-        self.short = None  # the reminder: the key feature, for when the listener has heard the definition
+        self.short: str | None = (
+            None  # the reminder: the key feature, for when the listener has heard the definition
+        )
 
 
 PROTECT = (
@@ -85,16 +87,19 @@ def textoks(s):
     return TEXTOK.findall(s)
 
 
-class Marked(list):
+class Marked(list[Any]):
     """Formula tokens, with glossary symbols as (entry, tokens). `gaps[i]` says if white space came before
     token i in the source, so the formula goes back to TeX as the author spaced it."""
 
-    gaps = ()
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.gaps: list[tuple[bool, list[bool] | None]] = []
 
 
 class Glossary:
     def __init__(self, *paths):
         self.entries, self.fixes, self._re, self.depth = [], [], {}, 3
+        self._fam: dict[str, str] | None = None
         self.memory = 120.0  # seconds: how long the listener keeps a meaning after the first time (0: no memory)
         for path in paths:
             self.load(path)
@@ -197,7 +202,7 @@ class Glossary:
 
     def family(self, e):
         """One name for an entry and for the entry that is its singular or plural: the listener learns them as one."""
-        if not hasattr(self, "_fam"):
+        if self._fam is None:
             forms = {f.lower(): x for x in self.entries for f in x.forms}
             self._fam = {}
             for form, x in forms.items():
@@ -243,8 +248,10 @@ class Memory:
 
     def either(self, k):
         """For a word on a page: what the listener has of it from the sentences or from the pages."""
+        if self.side is None:
+            return self.state(k)
         self.side.now = self.now
-        return max(self.state(k), self.side.state(k), key=self.RANK.get)
+        return max(self.state(k), self.side.state(k), key=lambda s: self.RANK[s])
 
     def state(self, k):
         if self.first <= 0 or k not in self.s:
@@ -347,6 +354,7 @@ class Beat:
             False  # a '> ' line: the source's own words inside a narrative script
         )
         self.fig = None  # '@fig NAME part:term, ...': the figure beside this beat, and what it points to
+        self.meta: dict[str, str] = {}
 
 
 def _load_context(path):
@@ -1183,19 +1191,16 @@ def _collect_gloss(req, env):
         found.append(word)
         env.beat.told_side.append(fam)
         head = _singular_head(word, h)
-        item = [
-            req.root,
-            head,
-            [],
-            req.layer,
-            _settle_def_math(h.short or h.defn, env.beat, env.glossary, env.say_memo),
-        ]
+        settled = _settle_def_math(
+            h.short or h.defn, env.beat, env.glossary, env.say_memo
+        )
+        item: list[Any] = [req.root, head, [], req.layer, settled]
         env.beat.more.append(
             item
         )  # append before helpers so each word precedes the words it uses
         if st == "new":
             item[2] = _collect_gloss(
-                _GlossRequest(h, item[4], req.root, req.layer + 1), env
+                _GlossRequest(h, settled, req.root, req.layer + 1), env
             )
     return found
 

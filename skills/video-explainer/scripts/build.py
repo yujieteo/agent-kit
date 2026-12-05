@@ -27,6 +27,7 @@ problems.md, answers.md, style.txt.
 import array
 import colorsys
 import hashlib
+import importlib
 import importlib.util
 import json
 import pathlib
@@ -44,6 +45,8 @@ sys.dont_write_bytecode = (
 
 def load(script, name="video_script"):
     spec = importlib.util.spec_from_file_location(name, script)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {script}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -184,6 +187,8 @@ def cue_split(s, table):
             score -= 14
         if score < best_score:
             best, best_score = i, score
+    if best is None:
+        return [s]
     return cue_split(s[:best], table) + cue_split(s[best + 1 :], table)
 
 
@@ -292,7 +297,7 @@ def retune(pcm, tempo=1.0, pitch=1.0):
 def _get_en_tts(voice, pace):
     global _tts
     if _tts is None:
-        import ptts
+        ptts = importlib.import_module("ptts")
 
         _tts = ptts.TTS(
             "hf://gradium/phonon-31m-en",
@@ -505,6 +510,7 @@ def frame_tex(title, body, tval, only=""):
 
 def latex(work, name, text):
     (work / f"{name}.tex").write_text(text, encoding="utf-8")
+    stdout = ""
     for _ in range(2):
         r = subprocess.run(
             ["xelatex", "-interaction=nonstopmode", "-halt-on-error", f"{name}.tex"],
@@ -515,11 +521,12 @@ def latex(work, name, text):
         )
         if r.returncode:
             sys.exit(r.stdout[-3000:])
+        stdout = r.stdout
     log = (work / f"{name}.log").read_text(errors="replace")
     lost = sorted(set(re.findall(r"Missing character: There is no (.)", log)))
     if lost:
         sys.exit(f"{name}: glyphs missing from the font: {lost}")
-    return r.stdout
+    return stdout
 
 
 def pngs(work, pdf, prefix):

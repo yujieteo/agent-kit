@@ -5,11 +5,12 @@ JOBS.json is a list of {"out": wav path, "text": sentence}. One thread per proce
 layout: the model runs about 30 times faster than real time per core, and the processes scale.
 """
 
+import importlib
 import json
 import os
 import sys
 
-import ptts
+ptts = importlib.import_module("ptts")
 
 jobs, voice = json.load(open(sys.argv[1])), sys.argv[2]
 ptts.set_num_threads(1)

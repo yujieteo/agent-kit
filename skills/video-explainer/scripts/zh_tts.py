@@ -7,12 +7,13 @@ jobs.json: {"speaker": "Serena", "language": "Chinese", "jobs": [{"text": "...",
 Writes mono float32 at 24 kHz (raw) per job; build.py trims and caches it.
 """
 
+import importlib
 import json
 import sys
 
-import numpy as np
-import torch
-from qwen_tts import Qwen3TTSModel
+np = importlib.import_module("numpy")
+torch = importlib.import_module("torch")
+Qwen3TTSModel = importlib.import_module("qwen_tts").Qwen3TTSModel
 
 RATE = 24000
 with open(sys.argv[1], encoding="utf8") as f:
