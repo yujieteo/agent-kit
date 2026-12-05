@@ -6,6 +6,7 @@ usage: zh_tts.py jobs.json
 jobs.json: {"speaker": "Serena", "language": "Chinese", "jobs": [{"text": "...", "out": "/path/file.f32"}]}
 Writes mono float32 at 24 kHz (raw) per job; build.py trims and caches it.
 """
+
 import json
 import sys
 
@@ -16,11 +17,17 @@ from qwen_tts import Qwen3TTSModel
 RATE = 24000
 spec = json.load(open(sys.argv[1], encoding="utf8"))
 dev = "mps" if torch.backends.mps.is_available() else "cpu"
-model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", device_map=dev, dtype=torch.float32)
+model = Qwen3TTSModel.from_pretrained(
+    "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", device_map=dev, dtype=torch.float32
+)
 for i, job in enumerate(spec["jobs"]):
     torch.manual_seed(1234 + job.get("attempt", 0))
-    wavs, sr = model.generate_custom_voice(text=job["text"], language=spec.get("language", "Chinese"), speaker=spec.get("speaker", "Serena"),
-                                          instruct=spec.get("instruct") or None)
+    wavs, sr = model.generate_custom_voice(
+        text=job["text"],
+        language=spec.get("language", "Chinese"),
+        speaker=spec.get("speaker", "Serena"),
+        instruct=spec.get("instruct") or None,
+    )
     a = np.asarray(wavs[0], dtype=np.float32)
     if sr != RATE:
         x = np.linspace(0, len(a) - 1, int(len(a) * RATE / sr))

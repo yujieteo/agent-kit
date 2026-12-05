@@ -1,18 +1,36 @@
-MINUTES = 13   # the length budget at 1x
-PRON = {"Saleh": "Sah-leh", "Saleh's": "Sah-leh's", "Ammianus": "Ammy-ay-nus", "Taleb": "Tah-leb", "Taleb's": "Tah-leb's", "Gell-Mann": "Gell Man", "Jovian": "Joe-vee-an", "Jovian's": "Joe-vee-an's", "Valens": "Vay-lenz", "Birkhoff": "Birk-hoff", "Birkhoff's": "Birk-hoff's", "Meier": "My-er", "Scarre": "Scar"}
+MINUTES = 13  # the length budget at 1x
+PRON = {
+    "Saleh": "Sah-leh",
+    "Saleh's": "Sah-leh's",
+    "Ammianus": "Ammy-ay-nus",
+    "Taleb": "Tah-leb",
+    "Taleb's": "Tah-leb's",
+    "Gell-Mann": "Gell Man",
+    "Jovian": "Joe-vee-an",
+    "Jovian's": "Joe-vee-an's",
+    "Valens": "Vay-lenz",
+    "Birkhoff": "Birk-hoff",
+    "Birkhoff's": "Birk-hoff's",
+    "Meier": "My-er",
+    "Scarre": "Scar",
+}
 
 FRAMES = [
-
-(None, r"""
+    (
+        None,
+        r"""
 \vspace{2.7cm}
 \textbf{The emperor's average}\\[0.15cm]
 \dimtxt{Ergodicity: the office and the holder}\\[0.15cm]
 \dimtxt{Uses Taleb's concepts; not his words.}
-""", [
-"Of 69 Roman rulers, 43 died by violence. Yet the office went on being filled for centuries. This video explains why both facts can stand together. The tool is ergodicity. It is the difference between an average over many people and an average along one life. Every model here is an illustration. None of them is evidence about Rome.",
-]),
-
-("A dangerous job", r"""
+""",
+        [
+            "Of 69 Roman rulers, 43 died by violence. Yet the office went on being filled for centuries. This video explains why both facts can stand together. The tool is ergodicity. It is the difference between an average over many people and an average along one life. Every model here is an illustration. None of them is evidence about Rome.",
+        ],
+    ),
+    (
+        "A dangerous job",
+        r"""
 \vspace*{-0.3cm}
 \[ \hl{43\text{ of }69}\ \text{rulers died violently:}\quad 43/69=62\% \]
 \dimtxt{Saleh, Palgrave Communications 5 (2019), article 155. Unified empire, Augustus to Theodosius (d.\ 395). Senate-confirmed rulers only.}
@@ -26,13 +44,16 @@ Violent means assassination, suicide, or combat.
 Still free of violent death: \ after $3$ years $\hl{64\%}$, \ after $7$ years $\hl{50\%}$.
 
 \dimtxt{Kaplan-Meier estimates. Natural deaths are censored, so these are not raw shares. Ancient causes of death are not always certain.}
-""", [
-"Joseph Saleh, an engineer at Georgia Tech, studied the 69 rulers of the unified Roman Empire. His list runs from Augustus to Theodosius. It counts only rulers the senate confirmed. Of the 69, 43 died by violence. That is 62 percent.",
-"Violent here means assassination, suicide, or death in combat.",
-"He used the tools of reliability engineering. After 3 years in office, the chance of not yet having met a violent death is 64 percent. After 7 years, it is 50 percent. A natural death counts as a censored observation, the way a machine removed from a test is censored. So these numbers are not raw shares of the 69.",
-]),
-
-("A coin you can check by hand", r"""
+""",
+        [
+            "Joseph Saleh, an engineer at Georgia Tech, studied the 69 rulers of the unified Roman Empire. His list runs from Augustus to Theodosius. It counts only rulers the senate confirmed. Of the 69, 43 died by violence. That is 62 percent.",
+            "Violent here means assassination, suicide, or death in combat.",
+            "He used the tools of reliability engineering. After 3 years in office, the chance of not yet having met a violent death is 64 percent. After 7 years, it is 50 percent. A natural death counts as a censored observation, the way a machine removed from a test is censored. So these numbers are not raw shares of the 69.",
+        ],
+    ),
+    (
+        "A coin you can check by hand",
+        r"""
 \vspace*{-0.2cm}
 \[ W\mapsto 1.5\,W\ \ \text{(heads)}\qquad W\mapsto 0.6\,W\ \ \text{(tails)}\qquad W_0=1 \]
 \pause
@@ -46,14 +67,17 @@ $W_2$ & $2.25$ & $0.90$ & $0.90$ & $0.36$
 \[ \text{mean}=\tfrac14(2.25+0.9+0.9+0.36)=\hl{1.1025}=1.05^2 \]
 \pause
 \[ \text{median}=\hl{0.90}\qquad\text{three of the four paths lose} \]
-""", [
-"Here is a toy gamble, unrelated to Rome. Each round a fair coin multiplies your stake by {1.5|1 point 5} or by {0.6|point 6}.",
-"Two flips give four paths. Heads twice gives {2.25|2 point 2 5}. One of each gives {0.9|point 9}, in either order. Tails twice gives {0.36|point 3 6}.",
-"Average the four. You get {1.1025|1 point 1 0 2 5}, which is {1.05|1 point 0 5} squared. The expected stake grows 5 percent each round.",
-"But the median is {0.9|point 9}. Three paths out of four lose money. One win and one loss together multiply you by {0.9|point 9}, in either order.",
-]),
-
-("The spine", r"""
+""",
+        [
+            "Here is a toy gamble, unrelated to Rome. Each round a fair coin multiplies your stake by {1.5|1 point 5} or by {0.6|point 6}.",
+            "Two flips give four paths. Heads twice gives {2.25|2 point 2 5}. One of each gives {0.9|point 9}, in either order. Tails twice gives {0.36|point 3 6}.",
+            "Average the four. You get {1.1025|1 point 1 0 2 5}, which is {1.05|1 point 0 5} squared. The expected stake grows 5 percent each round.",
+            "But the median is {0.9|point 9}. Three paths out of four lose money. One win and one loss together multiply you by {0.9|point 9}, in either order.",
+        ],
+    ),
+    (
+        "The spine",
+        r"""
 \vspace{0.3cm}
 \quoteline{An average over the holders of an office is not an average along one holder's life.}
 \pause
@@ -66,13 +90,16 @@ $W_2$ & $2.25$ & $0.90$ & $0.90$ & $0.36$
 
 \vspace{0.4cm}
 \hl{Ergodic} means the two agree. When they do not, the ensemble number describes the office, and it does not describe the path.
-""", [
-"Here is the spine of this video. The average over everyone who holds a position is not the average along the life of one person who holds it.",
-"An ensemble average runs across many people at one moment. A time average runs along one path, over many moments.",
-"We call a process ergodic when the two averages agree. When they disagree, the ensemble number describes the office. It does not describe what happens along any single path.",
-]),
-
-("A hundred flips", r"""
+""",
+        [
+            "Here is the spine of this video. The average over everyone who holds a position is not the average along the life of one person who holds it.",
+            "An ensemble average runs across many people at one moment. A time average runs along one path, over many moments.",
+            "We call a process ergodic when the two averages agree. When they disagree, the ensemble number describes the office. It does not describe what happens along any single path.",
+        ],
+    ),
+    (
+        "A hundred flips",
+        r"""
 \vspace{0.05cm}
 \begin{tikzpicture}
 \fill[white,draw=line,rounded corners=1mm,line width=.1mm] (0,0) rectangle (13.3,3.5);
@@ -125,13 +152,16 @@ $E[W_{100}]=1.05^{100}=\hl{131.5}$\qquad typical $=0.9^{50}=\hl{0.00515}$
 \pause
 
 $P(W_{100}>1)=P(\#\text{heads}\ge56)=\hl{13.6\%}$
-""", [
-"Run the gamble for 100 flips. The chart uses a log scale. It shows 30 sample paths from one fixed seed. The solid line is the mean. The dashed line is the typical path.",
-"The mean after 100 flips is {1.05|1 point 0 5} to the 100, which is {131.5|131 point 5}. The typical player has 50 wins and 50 losses. That is {0.9|point 9} to the 50, about 5 thousandths of the starting stake.",
-"To finish ahead you need at least 56 heads. Only {13.6|13 point 6} percent of players get there. So the average player gets rich, and the typical player is ruined.",
-]),
-
-("Where the average lives", r"""
+""",
+        [
+            "Run the gamble for 100 flips. The chart uses a log scale. It shows 30 sample paths from one fixed seed. The solid line is the mean. The dashed line is the typical path.",
+            "The mean after 100 flips is {1.05|1 point 0 5} to the 100, which is {131.5|131 point 5}. The typical player has 50 wins and 50 losses. That is {0.9|point 9} to the 50, about 5 thousandths of the starting stake.",
+            "To finish ahead you need at least 56 heads. Only {13.6|13 point 6} percent of players get there. So the average player gets rich, and the typical player is ruined.",
+        ],
+    ),
+    (
+        "Where the average lives",
+        r"""
 \vspace*{-0.3cm}
 \[ E[W_{100}]=\sum_{k}\binom{100}{k}2^{-100}\,1.5^{k}\,0.6^{100-k} \]
 \pause
@@ -144,14 +174,17 @@ $k\ge65$ heads: \ $\hl{0.18\%}$ of players, \ $\hl{93.5\%}$ of the mean.
 Simulated with $10^6$ players: sample mean $\hl{77.9}$, \ true mean $131.5$.
 
 \dimtxt{Top 1\% of the million hold 97\% of the wealth. Model, not historical data.}
-""", [
-"Where does the mean come from? Write it as a sum over the number of heads.",
-"Each term weights a binomial probability by the wealth at the end. Normalize the weights. They form a binomial law with win chance 5 sevenths, about 71 percent. So the mean is built from paths with roughly 71 heads.",
-"Players with at least 65 heads are {0.18|point 1 8} percent of everyone. They hold {93.5|93 point 5} percent of the mean.",
-"I simulated a million players. The sample mean came out at {77.9|77 point 9}, far below the true {131.5|131 point 5}. Even a million players barely see the paths that carry the mean. The top 1 percent hold 97 percent of the wealth.",
-]),
-
-("Jensen's gap", r"""
+""",
+        [
+            "Where does the mean come from? Write it as a sum over the number of heads.",
+            "Each term weights a binomial probability by the wealth at the end. Normalize the weights. They form a binomial law with win chance 5 sevenths, about 71 percent. So the mean is built from paths with roughly 71 heads.",
+            "Players with at least 65 heads are {0.18|point 1 8} percent of everyone. They hold {93.5|93 point 5} percent of the mean.",
+            "I simulated a million players. The sample mean came out at {77.9|77 point 9}, far below the true {131.5|131 point 5}. Even a million players barely see the paths that carry the mean. The top 1 percent hold 97 percent of the wealth.",
+        ],
+    ),
+    (
+        "Jensen's gap",
+        r"""
 \vspace*{-0.2cm}
 \[ \log E[X]=\log1.05=\hl{+0.0488} \]
 \pause
@@ -160,14 +193,17 @@ Simulated with $10^6$ players: sample mean $\hl{77.9}$, \ true mean $131.5$.
 \[ \log\text{ strictly concave}\ \Longrightarrow\ E[\log X]<\log E[X] \]
 \pause
 \[ \tfrac1n\log W_n\ \xrightarrow{\text{a.s.}}\ E[\log X]<0\qquad\text{so}\quad W_n\to0\ \text{a.s.},\quad E[W_n]\to\infty \]
-""", [
-"Call X the multiplier for one round. The ensemble growth rate per round is the log of the mean of X. That is {0.0488|point 0 4 8 8}.",
-"The growth rate along a path is the mean of the log. It is one half of the log of {0.9|point 9}, which is minus {0.0527|point 0 5 2 7}.",
-"The two differ by Jensen's inequality. The log is strictly concave, so the mean of the log lies strictly below the log of the mean. The gap is {0.1015|point 1 0 1 5}.",
-"By the strong law of large numbers, one over n times log W n tends to the negative number almost surely. So wealth tends to 0 almost surely, and its expectation tends to infinity. Both statements are true. They answer different questions.",
-]),
-
-("What ergodic means here", r"""
+""",
+        [
+            "Call X the multiplier for one round. The ensemble growth rate per round is the log of the mean of X. That is {0.0488|point 0 4 8 8}.",
+            "The growth rate along a path is the mean of the log. It is one half of the log of {0.9|point 9}, which is minus {0.0527|point 0 5 2 7}.",
+            "The two differ by Jensen's inequality. The log is strictly concave, so the mean of the log lies strictly below the log of the mean. The gap is {0.1015|point 1 0 1 5}.",
+            "By the strong law of large numbers, one over n times log W n tends to the negative number almost surely. So wealth tends to 0 almost surely, and its expectation tends to infinity. Both statements are true. They answer different questions.",
+        ],
+    ),
+    (
+        "What ergodic means here",
+        r"""
 \vspace*{-0.2cm}
 \[ T:(\Omega,\mu)\to(\Omega,\mu)\ \text{preserving }\mu,\ \ \text{every invariant set has measure }0\text{ or }1 \]
 \pause
@@ -180,14 +216,17 @@ $W_n$ is not of the form $f(T^nx)$ for a fixed $f$, so the theorem says nothing 
 
 \vspace{0.1cm}
 \dimtxt{Peters and Gell-Mann, Chaos 26 (2016): use the observable whose time average equals its expectation.}
-""", [
-"Here is the precise definition. A measure-preserving map T is ergodic when every invariant set has measure 0 or 1.",
-"Birkhoff's theorem then says that the time average of an integrable function converges almost everywhere to its space average.",
-"The shift on coin sequences is ergodic. Apply the theorem to the log of the multiplier and you get minus {0.0527|point 0 5 2 7}. Wealth itself is not a fixed function of the shifted sequence, so the theorem does not touch it.",
-"So when writers call wealth non-ergodic, they mean this. The expected growth factor is not the growth you meet along a path. The log of the growth factor is the observable that matches. Ole Peters and Murray Gell-Mann make this the rule for evaluating a gamble.",
-]),
-
-("Betting a fraction", r"""
+""",
+        [
+            "Here is the precise definition. A measure-preserving map T is ergodic when every invariant set has measure 0 or 1.",
+            "Birkhoff's theorem then says that the time average of an integrable function converges almost everywhere to its space average.",
+            "The shift on coin sequences is ergodic. Apply the theorem to the log of the multiplier and you get minus {0.0527|point 0 5 2 7}. Wealth itself is not a fixed function of the shifted sequence, so the theorem does not touch it.",
+            "So when writers call wealth non-ergodic, they mean this. The expected growth factor is not the growth you meet along a path. The log of the growth factor is the observable that matches. Ole Peters and Murray Gell-Mann make this the rule for evaluating a gamble.",
+        ],
+    ),
+    (
+        "Betting a fraction",
+        r"""
 \vspace{0.05cm}
 \begin{tikzpicture}
 \fill[white,draw=line,rounded corners=1mm,line width=.1mm] (0,0) rectangle (13.3,3.4);
@@ -212,13 +251,16 @@ $g(f)=\tfrac12\log(1+0.5f)+\tfrac12\log(1-0.4f)$
 \pause
 
 $\hl{g(\tfrac14)=+0.0062}$, \ \ $g(\tfrac12)=0$, \ \ $g(1)=-0.0527$
-""", [
-"Now stake only a fraction f of your wealth each round. Keep the rest aside. The chart shows the growth rate along a path as a function of f.",
-"The formula is one half log of 1 plus {0.5|point 5} f, plus one half log of 1 minus {0.4|point 4} f.",
-"Set the derivative to zero and f is one quarter. The growth rate there is {0.0062|point 0 0 6 2} per round, and it is positive. At f equals one half the growth is exactly 0, because 1 point 2 5 times point 8 is 1. Stake everything and you return to minus {0.0527|point 0 5 2 7}. The same coin gives wealth or ruin, depending on the stake.",
-]),
-
-("Death is absorbing", r"""
+""",
+        [
+            "Now stake only a fraction f of your wealth each round. Keep the rest aside. The chart shows the growth rate along a path as a function of f.",
+            "The formula is one half log of 1 plus {0.5|point 5} f, plus one half log of 1 minus {0.4|point 4} f.",
+            "Set the derivative to zero and f is one quarter. The growth rate there is {0.0062|point 0 0 6 2} per round, and it is positive. At f equals one half the growth is exactly 0, because 1 point 2 5 times point 8 is 1. Stake everything and you return to minus {0.0527|point 0 5 2 7}. The same coin gives wealth or ruin, depending on the stake.",
+        ],
+    ),
+    (
+        "Death is absorbing",
+        r"""
 \vspace*{-0.3cm}
 \[ P(X=0)=q>0\ \Longrightarrow\ E[\log X]=-\infty \]
 \pause
@@ -229,14 +271,17 @@ $\hl{g(\tfrac14)=+0.0062}$, \ \ $g(\tfrac12)=0$, \ \ $g(1)=-0.0527$
 \dimtxt{Chain chosen so that $h$ matches Saleh's 7-year value. Not a claim that Roman risk was constant.}
 
 Holder: alive $\to0$ a.s.\qquad Office: refilled at once, so it stays occupied.
-""", [
-"Now let the outcome be the end of the game. If the multiplier can be 0 with any positive probability, the log is minus infinity with that probability. The growth rate along a path is then minus infinity. No upside repairs it.",
-"Model a reign as a two-state chain, with states alive and dead. Dead is absorbing, meaning you can never leave it. Pick a constant yearly hazard h so that 7 years gives one half. Then h is {9.43|9 point 4 3} percent. A hazard is a chance of death per year for those still alive.",
-"Raise the matrix to the seventh power and you get the one half by construction. Raise it to the 20th power, and {13.8|13 point 8} percent are still alive.",
-"Every path ends in the absorbing state. But add a rule, that when a holder dies another takes the seat. Then the seat stays filled forever. The office is a renewal process. Its ensemble average says the seat is occupied. Its holder is a path heading to one state.",
-]),
-
-("One office, four holders", r"""
+""",
+        [
+            "Now let the outcome be the end of the game. If the multiplier can be 0 with any positive probability, the log is minus infinity with that probability. The growth rate along a path is then minus infinity. No upside repairs it.",
+            "Model a reign as a two-state chain, with states alive and dead. Dead is absorbing, meaning you can never leave it. Pick a constant yearly hazard h so that 7 years gives one half. Then h is {9.43|9 point 4 3} percent. A hazard is a chance of death per year for those still alive.",
+            "Raise the matrix to the seventh power and you get the one half by construction. Raise it to the 20th power, and {13.8|13 point 8} percent are still alive.",
+            "Every path ends in the absorbing state. But add a rule, that when a holder dies another takes the seat. Then the seat stays filled forever. The office is a renewal process. Its ensemble average says the seat is occupied. Its holder is a path heading to one state.",
+        ],
+    ),
+    (
+        "One office, four holders",
+        r"""
 \vspace{0.05cm}
 \begin{tikzpicture}
 \fill[white,draw=line,rounded corners=1mm,line width=.1mm] (0,0) rectangle (13.3,3.55);
@@ -266,13 +311,16 @@ Holder: alive $\to0$ a.s.\qquad Office: refilled at once, so it stays occupied.
 \pause
 
 ``Scarcely one-third of the whole army escaped.'' \ \dimtxt{Ammianus 31.13. Ancient figures are unreliable.}
-""", [
-"Here is one short stretch of the office, from Ammianus, a historian of this period. Julian takes a spear wound in 363 and dies in his tent. Jovian is chosen and is found dead the next winter. Valentinian collapses during an audience with envoys in 375. His brother Valens dies at Adrianople in 378.",
-"Ammianus writes that reports about Jovian's death differed, and that no inquiry was held. So the record itself can be uncertain. For Valens, he gives two accounts. In one, an arrow kills him and the body is never found. In the other, he burns in a cottage. Ammianus is sure only that Valens had no regular funeral. Valentinian's collapse reads as natural. A count of violent deaths should not include it.",
-"Ammianus says scarcely one third of the army escaped at Adrianople. Ancient numbers are unreliable, so take that as his fraction and not a count. Four holders in 15 years, and the office was refilled each time. That sequence is the source. The next step is the model.",
-]),
-
-("The bathtub", r"""
+""",
+        [
+            "Here is one short stretch of the office, from Ammianus, a historian of this period. Julian takes a spear wound in 363 and dies in his tent. Jovian is chosen and is found dead the next winter. Valentinian collapses during an audience with envoys in 375. His brother Valens dies at Adrianople in 378.",
+            "Ammianus writes that reports about Jovian's death differed, and that no inquiry was held. So the record itself can be uncertain. For Valens, he gives two accounts. In one, an arrow kills him and the body is never found. In the other, he burns in a cottage. Ammianus is sure only that Valens had no regular funeral. Valentinian's collapse reads as natural. A count of violent deaths should not include it.",
+            "Ammianus says scarcely one third of the army escaped at Adrianople. Ancient numbers are unreliable, so take that as his fraction and not a count. Four holders in 15 years, and the office was refilled each time. That sequence is the source. The next step is the model.",
+        ],
+    ),
+    (
+        "The bathtub",
+        r"""
 \vspace{0.05cm}
 \begin{tikzpicture}[yscale=0.88]
 \fill[white,draw=line,rounded corners=1mm,line width=.1mm] (0,0) rectangle (13.3,3.4);
@@ -294,12 +342,15 @@ Holder: alive $\to0$ a.s.\qquad Office: refilled at once, so it stays occupied.
 Published values: \ years $0$--$3$: $\hl{13.8\%}$ a year; \ years $3$--$7$: $\hl{6.0\%}$ a year.
 
 \dimtxt{From $(1-h)^{\Delta t}=$ survivor ratio. The fit runs above these: $S(3)=0.71$, $S(7)=0.56$.}
-""", [
-"Saleh's fit gives this hazard. It starts high, falls to about 4 percent near year 10, then climbs to about 16 percent near year 15. Saleh calls the shape bathtub-like. The high start resembles early failure of a component. The rise after year 12 resembles wear-out.",
-"You can check the early part yourself from the two published values. From year 0 to year 3 survival falls to {0.64|point 6 4}. That is {13.8|13 point 8} percent a year. From year 3 to 7, the ratio is {0.78|point 7 8}, or 6 percent a year. Note that the fitted curve runs above these points, at 71 and 56 percent. I use the fit only for its shape.",
-]),
-
-("Can a holder escape?", r"""
+""",
+        [
+            "Saleh's fit gives this hazard. It starts high, falls to about 4 percent near year 10, then climbs to about 16 percent near year 15. Saleh calls the shape bathtub-like. The high start resembles early failure of a component. The rise after year 12 resembles wear-out.",
+            "You can check the early part yourself from the two published values. From year 0 to year 3 survival falls to {0.64|point 6 4}. That is {13.8|13 point 8} percent a year. From year 3 to 7, the ratio is {0.78|point 7 8}, or 6 percent a year. Note that the fitted curve runs above these points, at 71 and 56 percent. I use the fit only for its shape.",
+        ],
+    ),
+    (
+        "Can a holder escape?",
+        r"""
 \vspace*{-0.3cm}
 \[ S_n=\prod_{t=1}^n(1-h_t)\qquad \lim S_n>0\iff\sum_t h_t<\infty \]
 \pause
@@ -310,14 +361,17 @@ Published values: \ years $0$--$3$: $\hl{13.8\%}$ a year; \ years $3$--$7$: $\hl
 Bathtub floor $\approx4\%$, not $0$: \ \hl{exposure to a floor is a slow certainty}.
 
 \dimtxt{Inference: natural death usually ends the exposure first. The theorem is about the model.}
-""", [
-"Here is the payoff. Let the yearly hazard change with time. Survival after n years is the product of 1 minus h t. That product stays positive in the limit exactly when the hazards sum to a finite number. Take this with each hazard below 1.",
-"Take hazard 1 over t plus 1. The product telescopes to 1 over n plus 1. It tends to 0, slowly.",
-"Take hazard 1 over t plus 1 squared. The product telescopes to n plus 2 over 2 n plus 2. It tends to one half. Half the holders escape forever.",
-"The fitted floor of the bathtub is about 4 percent. A hazard bounded below sums to infinity, so survival tends to 0 in the model. A real emperor usually dies of old age first, so the model only bounds the risk of staying. This is my inference, not Saleh's claim.",
-]),
-
-("Three layers", r"""
+""",
+        [
+            "Here is the payoff. Let the yearly hazard change with time. Survival after n years is the product of 1 minus h t. That product stays positive in the limit exactly when the hazards sum to a finite number. Take this with each hazard below 1.",
+            "Take hazard 1 over t plus 1. The product telescopes to 1 over n plus 1. It tends to 0, slowly.",
+            "Take hazard 1 over t plus 1 squared. The product telescopes to n plus 2 over 2 n plus 2. It tends to one half. Half the holders escape forever.",
+            "The fitted floor of the bathtub is about 4 percent. A hazard bounded below sums to infinity, so survival tends to 0 in the model. A real emperor usually dies of old age first, so the model only bounds the risk of staying. This is my inference, not Saleh's claim.",
+        ],
+    ),
+    (
+        "Three layers",
+        r"""
 \vspace{0.05cm}
 \hl{Source}: \ $43$ of $69$; Saleh's survival values; Ammianus's accounts.
 \pause
@@ -334,14 +388,17 @@ Bathtub floor $\approx4\%$, not $0$: \ \hl{exposure to a floor is a slow certain
 $43/69$: \ 95\% interval \ $\hl{51\%\text{ to }73\%}$ \ \dimtxt{(Wilson; treats the 69 as an i.i.d.\ sample, which they are not).}
 
 \dimtxt{Saleh excludes failed claimants, and notes this survivor bias makes the numbers likely conservative.}
-""", [
-"Keep three layers apart. The first layer is what the sources say. Saleh counts 43 of 69, gives survival values, and Ammianus reports these deaths.",
-"The second layer is what mathematics proves. Jensen's inequality, the almost sure limits, absorption, and the sum criterion are theorems about models.",
-"The third layer is what I infer by applying the model to Rome. The office's average need not describe a holder's life. Rome does not prove this, and the model does not need Rome.",
-"Two warnings about the numbers. Treat the 69 as a sample. Then the 62 percent has a 95 percent interval from 51 to 73 percent. But rulers are not independent draws. And Saleh excludes failed claimants who never got senate confirmation. He notes that this survivor bias makes his numbers likely conservative.",
-]),
-
-("Taleb's version", r"""
+""",
+        [
+            "Keep three layers apart. The first layer is what the sources say. Saleh counts 43 of 69, gives survival values, and Ammianus reports these deaths.",
+            "The second layer is what mathematics proves. Jensen's inequality, the almost sure limits, absorption, and the sum criterion are theorems about models.",
+            "The third layer is what I infer by applying the model to Rome. The office's average need not describe a holder's life. Rome does not prove this, and the model does not need Rome.",
+            "Two warnings about the numbers. Treat the 69 as a sample. Then the 62 percent has a 95 percent interval from 51 to 73 percent. But rulers are not independent draws. And Saleh excludes failed claimants who never got senate confirmation. He notes that this survivor bias makes his numbers likely conservative.",
+        ],
+    ),
+    (
+        "Taleb's version",
+        r"""
 \vspace{0.2cm}
 \hl{Ruin and ergodicity}: Taleb, \textit{Skin in the Game}, chapter 19 (``The Logic of Risk Taking'').
 
@@ -354,13 +411,16 @@ Here: many people in one office, against one person in it for many years.
 
 \vspace{0.3cm}
 \hl{Also}: \textit{Statistical Consequences of Fat Tails} \ \dimtxt{(on your shelves)}.
-""", [
-"Taleb sets out this concept in Skin in the Game, chapter 19, called The Logic of Risk Taking. He contrasts a hundred people going once to a casino with one person going a hundred times. Ruin ends the sequence for the person who goes back. I am paraphrasing, and the example is his.",
-"The office of emperor is that contrast with a throne in place of a table. The 69 are the crowd of people. One holder is the single path. Taleb does not, as far as I know, apply this to Roman emperors. That application is mine.",
-"Statistical Consequences of Fat Tails, also on your shelves, is his technical treatment of why ordinary averages can mislead.",
-]),
-
-("Test yourself", r"""
+""",
+        [
+            "Taleb sets out this concept in Skin in the Game, chapter 19, called The Logic of Risk Taking. He contrasts a hundred people going once to a casino with one person going a hundred times. Ruin ends the sequence for the person who goes back. I am paraphrasing, and the example is his.",
+            "The office of emperor is that contrast with a throne in place of a table. The 69 are the crowd of people. One holder is the single path. Taleb does not, as far as I know, apply this to Roman emperors. That application is mine.",
+            "Statistical Consequences of Fat Tails, also on your shelves, is his technical treatment of why ordinary averages can mislead.",
+        ],
+    ),
+    (
+        "Test yourself",
+        r"""
 \vspace{0.05cm}
 \textbf{1.} A coin multiplies by $2$ or by $0.4$. Mean growth? Growth along a path?
 \pause
@@ -380,16 +440,19 @@ Here: many people in one office, against one person in it for many years.
 \pause
 
 \hl{Yes: $S_n\to\tfrac12$, because $\sum h_t<\infty$.}
-""", [
-"Answer before I do. A coin multiplies your stake by 2 or by {0.4|point 4}. What is the mean multiplier, and what is the growth along a path? ||2.5",
-"The mean is {1.2|1 point 2}. Along a path it is the square root of {0.8|point 8}, about {0.894|point 8 9 4}. The stake shrinks.",
-"Next. Survival is {0.64|point 6 4} at 3 years and one half at 7 years. You have survived 3 years. What is the chance you reach 7? ||2.5",
-"Divide. {0.50|Point 5} over {0.64|point 6 4} is 78 percent.",
-"Last. The hazard at time t is 1 over t plus 1 squared. Do some holders escape forever? ||2.5",
-"Yes. The product tends to one half, because the hazards have a finite sum.",
-]),
-
-("The whole idea", r"""
+""",
+        [
+            "Answer before I do. A coin multiplies your stake by 2 or by {0.4|point 4}. What is the mean multiplier, and what is the growth along a path? ||2.5",
+            "The mean is {1.2|1 point 2}. Along a path it is the square root of {0.8|point 8}, about {0.894|point 8 9 4}. The stake shrinks.",
+            "Next. Survival is {0.64|point 6 4} at 3 years and one half at 7 years. You have survived 3 years. What is the chance you reach 7? ||2.5",
+            "Divide. {0.50|Point 5} over {0.64|point 6 4} is 78 percent.",
+            "Last. The hazard at time t is 1 over t plus 1 squared. Do some holders escape forever? ||2.5",
+            "Yes. The product tends to one half, because the hazards have a finite sum.",
+        ],
+    ),
+    (
+        "The whole idea",
+        r"""
 \vspace{0.05cm}
 \summary{%
 1. \textbf{Ensemble} and \textbf{time} averages can differ.\\[0.5mm]
@@ -402,9 +465,10 @@ Here: many people in one office, against one person in it for many years.
 \vspace{0.1cm}
 
 \dimtxt{Next reads from your shelves: Ammianus, The Later Roman Empire; Scarre, Chronicle of the Roman Emperors; Grant, The Roman Emperors (edition not visible in the catalogue). Harder: Statistical Consequences of Fat Tails.}
-""", [
-"The whole idea, in six lines. Ensemble and time averages can differ. A coin with {1.5|1 point 5} and {0.6|point 6} has a mean that rises and a typical path that falls. Jensen's inequality explains the gap, and growth along a path is the mean of the log. The mean lives on rare paths. Ruin is absorbing, and escape needs summable hazards. And in Rome, the office persisted while most of its holders did not.",
-"Good next reads from your shelves are Ammianus, The Later Roman Empire, for how these deaths were reported, and Scarre, Chronicle of the Roman Emperors. Grant, The Roman Emperors, is also on your shelves, though the catalogue cannot see which edition. Saleh's paper is short and worth reading. Statistical Consequences of Fat Tails is harder. Return to it later.",
-]),
-
+""",
+        [
+            "The whole idea, in six lines. Ensemble and time averages can differ. A coin with {1.5|1 point 5} and {0.6|point 6} has a mean that rises and a typical path that falls. Jensen's inequality explains the gap, and growth along a path is the mean of the log. The mean lives on rare paths. Ruin is absorbing, and escape needs summable hazards. And in Rome, the office persisted while most of its holders did not.",
+            "Good next reads from your shelves are Ammianus, The Later Roman Empire, for how these deaths were reported, and Scarre, Chronicle of the Roman Emperors. Grant, The Roman Emperors, is also on your shelves, though the catalogue cannot see which edition. Saleh's paper is short and worth reading. Statistical Consequences of Fat Tails is harder. Return to it later.",
+        ],
+    ),
 ]
